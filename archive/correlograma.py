@@ -9,12 +9,12 @@ carpetaAumentadas = "./imagenesAumentadas/"
 imagenes = os.listdir(carpetaAumentadas)
 
 cantColoresPorCanal = 4
-distancias = [1, 10, 20, 40]
+distancias = [1, 10, 20]
 valCol = np.linspace(0,255,cantColoresPorCanal+1)[1:].astype(np.uint8)
 colores = [[r,g,b] for r in range(cantColoresPorCanal) for g in range(cantColoresPorCanal) for b in range(cantColoresPorCanal) ]
 #64*4*64=16384
 def crearFeatureBase():
-    featureBase=[]
+    featureBase=np.zeros((len(imagenes), len(distancias),cantColoresPorCanal**3,cantColoresPorCanal**3), dtype=np.float32)
     i2=0
     porcentaje=0
     for imagen in imagenes:
@@ -25,17 +25,22 @@ def crearFeatureBase():
         cantidadDeVotosPorColorYDistancia = np.zeros((len(distancias), cantColoresPorCanal**3, cantColoresPorCanal**3), dtype=np.uint32)
         cantidadDepixelesValidosSegunDistancia = np.zeros((len(distancias), cantColoresPorCanal**3, cantColoresPorCanal**3), dtype=np.uint32)
         for i, distancia in enumerate(distancias):
+            dx, dy = np.mgrid[-distancia:distancia+1, -distancia:distancia+1]
+            array = np.zeros(cantColoresPorCanal**3, dtype=np.uint32)
+            mascara = np.maximum(np.abs(dx), np.abs(dy)) == distancia
             for x in range(im.shape[1]):
                 for y in range(im.shape[0]):
-                    cantidadDePixelesDeCadaColor, cantidadValidos=(probDePixelDeADistancia(im, x, y, distancia))
+                    cantidadDePixelesDeCadaColor, cantidadValidos=(probDePixelDeADistancia(im, x, y, dx, dy, mascara))
                     r,g,b = im[y,x]
-                    cantidadDeVotosPorColorYDistancia[i,r+g*4+b*16,:] += cantidadDePixelesDeCadaColor
-                    cantidadDepixelesValidosSegunDistancia[i,r+g*4+b*16,:] += cantidadValidos
+                    cantidadDeVotosPorColorYDistancia[i,r+g*(cantColoresPorCanal)+b*(cantColoresPorCanal**2),:] += cantidadDePixelesDeCadaColor
+                    cantidadDepixelesValidosSegunDistancia[i,r+g*(cantColoresPorCanal)+b*(cantColoresPorCanal**2),:] += cantidadValidos
+
         probaDePixelesDeColorSegunDistancia=np.divide(cantidadDeVotosPorColorYDistancia, 
                                                       cantidadDepixelesValidosSegunDistancia, 
                                                       out=np.zeros_like(cantidadDeVotosPorColorYDistancia, dtype=np.float32), 
                                                       where=cantidadDepixelesValidosSegunDistancia!=0)
-        featureBase.append(probaDePixelesDeColorSegunDistancia.flatten())
+        
+        featureBase[i2] = probaDePixelesDeColorSegunDistancia
         i2+=1
         valorPorcentaje=(i2/len(imagenes)*100)//1 
         print("Procesando imagenes: "+str(i2))
@@ -44,17 +49,14 @@ def crearFeatureBase():
             porcentaje=valorPorcentaje
     return featureBase
 
-def probDePixelDeADistancia(im, x, y, distancia):
-    array = np.zeros(cantColoresPorCanal**3, dtype=np.uint32)
-    dx, dy = np.mgrid[-distancia:distancia+1, -distancia:distancia+1]
-    mascara = np.maximum(np.abs(dx-x), np.abs(dy-y)) == distancia
+def probDePixelDeADistancia(im, x, y, dx, dy, mascara):
     nx = x + dx[mascara]
     ny = y + dy[mascara]
     validos = (nx >= 0) & (nx < im.shape[1]) & (ny >= 0) & (ny < im.shape[0])
     nx, ny = nx[validos], ny[validos]
-    for pixel in range(len(nx)):
-        r, b, g = im[ny[pixel], nx[pixel]]
-        array[r+g*4+b*16] += 1
+    pixeles=im[ny, nx]
+    indices = pixeles[:, 0] + pixeles[:, 1]*cantColoresPorCanal + pixeles[:, 2]*cantColoresPorCanal**2
+    array = np.bincount(indices, minlength=cantColoresPorCanal**3).astype(np.uint32)
     return array, len(nx)
 
 featureBase = crearFeatureBase()

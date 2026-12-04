@@ -3,6 +3,8 @@ import cv2
 import pandas as pd
 from skimage import color
 import numpy as np
+from histograma import histograma
+import time
 
 carpetaAumentadas = "./imagenesAumentadas/"
 
@@ -13,17 +15,19 @@ distancias = [1, 10, 20, 40]
 valCol = np.linspace(0,255,cantColoresPorCanal+1)[1:].astype(np.uint8)
 colores = [[r,g,b] for r in range(cantColoresPorCanal) for g in range(cantColoresPorCanal) for b in range(cantColoresPorCanal) ]
 #64*4*64=16384
+
 def crearFeatureBase():
     n = cantColoresPorCanal
     n_col = n**3
     featureBase = np.zeros((len(imagenes), len(distancias), n_col, n_col), dtype=np.float32)
     porcentaje = 0
 
-    for i2, imagen in enumerate(imagenes, 1):
+    for numeroDeIm, imagen in enumerate(imagenes, 1):
         im = cv2.imread(carpetaAumentadas + imagen)
         im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
         im = np.digitize(im, valCol, right=True)
-        idx = im[..., 0] + im[..., 1]*n + im[..., 2]*n**2     # (alto, ancho), un índice de color por píxel
+        idx = im[:,:,0] + im[:,:,1]*n + im[:,:,2]*n**2     # (alto, ancho), un índice de color por píxel
+        histogramaImagen = histograma(idx, cantColoresPorCanal)
         alto, ancho = idx.shape
 
         for i, distancia in enumerate(distancias):
@@ -39,15 +43,13 @@ def crearFeatureBase():
                 centro = idx[y0:y1, x0:x1]
                 vecino = idx[y0+oy:y1+oy, x0+ox:x1+ox]
                 votos += np.bincount((centro*n_col + vecino).ravel(), minlength=n_col*n_col)
-
             votos = votos.reshape(n_col, n_col)
-            validos = votos.sum(axis=1, keepdims=True)         # vecinos válidos por color de centro
-            np.divide(votos, validos, out=featureBase[i2-1, i], where=validos != 0)
+            np.divide(votos, histogramaImagen[:, None]*8*distancia, out=featureBase[numeroDeIm-1, i], where=histogramaImagen != 0)
 
-        valorPorcentaje = (i2/len(imagenes)*100)//1
-        print("Procesando imagenes: " + str(i2))
+        valorPorcentaje = (numeroDeIm/len(imagenes)*100)//1
+        print("Procesando imagenes: " + str(numeroDeIm))
         if valorPorcentaje > porcentaje:
-            print(str(valorPorcentaje) + "%" + ", cantImagenesAgregadas: " + str(i2*3))
+            print(str(valorPorcentaje) + "%" + ", cantImagenesAgregadas: " + str(numeroDeIm))
             porcentaje = valorPorcentaje
     return featureBase
 
@@ -61,4 +63,12 @@ def probDePixelDeADistancia(im, x, y, dx, dy, mascara):
     array = np.bincount(indices, minlength=cantColoresPorCanal**3).astype(np.uint32)
     return array, len(nx)
 
-featureBase = crearFeatureBase()
+def crearYguardarFeatureBase():
+    featureBase = crearFeatureBase()
+    np.save("featureBase.npy", featureBase)
+
+def cargarFeatureBase():
+    featureBase = np.load("featureBase.npy")
+    return featureBase
+
+crearYguardarFeatureBase()

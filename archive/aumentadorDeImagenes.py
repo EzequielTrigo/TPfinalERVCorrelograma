@@ -7,7 +7,7 @@ carpeta = "./archive/images_compressed/"
 carpetaAumentadas = "./imagenesAumentadas/"
 
 imagenes = os.listdir(carpeta)
-scalarResize = 0.3
+scalarResize = 0.5
 def moverHue(imHSV,angulo):
     imHSV[:, :, 0] = (imHSV[:, :, 0] + angulo/360) % 1.0
     imRGB=color.hsv2rgb(imHSV)

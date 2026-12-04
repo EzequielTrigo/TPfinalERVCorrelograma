@@ -9,44 +9,46 @@ carpetaAumentadas = "./imagenesAumentadas/"
 imagenes = os.listdir(carpetaAumentadas)
 
 cantColoresPorCanal = 4
-distancias = [1, 10, 20]
+distancias = [1, 10, 20, 40]
 valCol = np.linspace(0,255,cantColoresPorCanal+1)[1:].astype(np.uint8)
 colores = [[r,g,b] for r in range(cantColoresPorCanal) for g in range(cantColoresPorCanal) for b in range(cantColoresPorCanal) ]
 #64*4*64=16384
 def crearFeatureBase():
-    featureBase=np.zeros((len(imagenes), len(distancias),cantColoresPorCanal**3,cantColoresPorCanal**3), dtype=np.float32)
-    i2=0
-    porcentaje=0
-    for imagen in imagenes:
-        im = cv2.imread(carpetaAumentadas+imagen)
+    n = cantColoresPorCanal
+    n_col = n**3
+    featureBase = np.zeros((len(imagenes), len(distancias), n_col, n_col), dtype=np.float32)
+    porcentaje = 0
+
+    for i2, imagen in enumerate(imagenes, 1):
+        im = cv2.imread(carpetaAumentadas + imagen)
         im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
-        im = np.digitize(im, valCol,right=True)
-        #im = valCol[im] no nos interesa el valor real del color para calcular dla probabilidad 
-        cantidadDeVotosPorColorYDistancia = np.zeros((len(distancias), cantColoresPorCanal**3, cantColoresPorCanal**3), dtype=np.uint32)
-        cantidadDepixelesValidosSegunDistancia = np.zeros((len(distancias), cantColoresPorCanal**3, cantColoresPorCanal**3), dtype=np.uint32)
+        im = np.digitize(im, valCol, right=True)
+        idx = im[..., 0] + im[..., 1]*n + im[..., 2]*n**2     # (alto, ancho), un índice de color por píxel
+        alto, ancho = idx.shape
+
         for i, distancia in enumerate(distancias):
             dx, dy = np.mgrid[-distancia:distancia+1, -distancia:distancia+1]
-            array = np.zeros(cantColoresPorCanal**3, dtype=np.uint32)
             mascara = np.maximum(np.abs(dx), np.abs(dy)) == distancia
-            for x in range(im.shape[1]):
-                for y in range(im.shape[0]):
-                    cantidadDePixelesDeCadaColor, cantidadValidos=(probDePixelDeADistancia(im, x, y, dx, dy, mascara))
-                    r,g,b = im[y,x]
-                    cantidadDeVotosPorColorYDistancia[i,r+g*(cantColoresPorCanal)+b*(cantColoresPorCanal**2),:] += cantidadDePixelesDeCadaColor
-                    cantidadDepixelesValidosSegunDistancia[i,r+g*(cantColoresPorCanal)+b*(cantColoresPorCanal**2),:] += cantidadValidos
 
-        probaDePixelesDeColorSegunDistancia=np.divide(cantidadDeVotosPorColorYDistancia, 
-                                                      cantidadDepixelesValidosSegunDistancia, 
-                                                      out=np.zeros_like(cantidadDeVotosPorColorYDistancia, dtype=np.float32), 
-                                                      where=cantidadDepixelesValidosSegunDistancia!=0)
-        
-        featureBase[i2] = probaDePixelesDeColorSegunDistancia
-        i2+=1
-        valorPorcentaje=(i2/len(imagenes)*100)//1 
-        print("Procesando imagenes: "+str(i2))
-        if (valorPorcentaje > porcentaje):
-            print(str(valorPorcentaje)+"%"+", cantImagenesAgregadas: "+str(i*3))
-            porcentaje=valorPorcentaje
+            votos = np.zeros(n_col * n_col, dtype=np.int64)    # [color centro, color vecino] aplanado
+            for ox, oy in zip(dx[mascara], dy[mascara]):
+                x0, x1 = max(0, -ox), min(ancho, ancho - ox)
+                y0, y1 = max(0, -oy), min(alto, alto - oy)
+                if x0 >= x1 or y0 >= y1:                        # offset fuera de la imagen
+                    continue
+                centro = idx[y0:y1, x0:x1]
+                vecino = idx[y0+oy:y1+oy, x0+ox:x1+ox]
+                votos += np.bincount((centro*n_col + vecino).ravel(), minlength=n_col*n_col)
+
+            votos = votos.reshape(n_col, n_col)
+            validos = votos.sum(axis=1, keepdims=True)         # vecinos válidos por color de centro
+            np.divide(votos, validos, out=featureBase[i2-1, i], where=validos != 0)
+
+        valorPorcentaje = (i2/len(imagenes)*100)//1
+        print("Procesando imagenes: " + str(i2))
+        if valorPorcentaje > porcentaje:
+            print(str(valorPorcentaje) + "%" + ", cantImagenesAgregadas: " + str(i2*3))
+            porcentaje = valorPorcentaje
     return featureBase
 
 def probDePixelDeADistancia(im, x, y, dx, dy, mascara):

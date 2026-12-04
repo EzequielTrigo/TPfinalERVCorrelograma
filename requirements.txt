@@ -1,2 +1,3 @@
 opencv-python==4.13.0.92
 scikit-image==0.26
+pandas>=2.3.3

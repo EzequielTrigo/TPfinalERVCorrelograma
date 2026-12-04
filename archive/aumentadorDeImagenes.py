@@ -21,6 +21,7 @@ def crearMasImagenes():
     i=0
     for imagen in imagenes:
         im = cv2.imread(carpeta+imagen)
+        im = cv2.resize(im, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
         im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
         cv2.imwrite(carpetaAumentadas+imagen[0:-4]+"v0.jpg", im)
 

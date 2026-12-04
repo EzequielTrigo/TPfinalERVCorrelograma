@@ -2,3 +2,4 @@ imagenesAumentadas/
 aumentadasCuantificadas/
 venv/
 featureBase.npy
+featureBaseAutocorrelograma.npy

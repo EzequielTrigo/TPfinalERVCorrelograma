@@ -59,12 +59,16 @@ def crearFeatureBaseAutocorrelograma():
             porcentaje = valorPorcentaje
     return featureBase
 
-def crearYguardarFeatureBase():
+def crearYguardarFeatureBaseAutocorrelograma():
     featureBase = crearFeatureBaseAutocorrelograma()
     np.save("featureBaseAutocorrelograma.npy", featureBase)
 
-def cargarFeatureBase():
-    featureBase = np.load("featureBaseAutocorrelograma.npy")
-    return featureBase
+def cargarFeatureBaseAutocorrelograma():
+    try:
+        featureBase = np.load("featureBaseAutocorrelograma.npy")
+        return featureBase
+    except FileNotFoundError:
+        print("Archivo no encontrado")
+        return None
 
-crearYguardarFeatureBase()
+crearYguardarFeatureBaseAutocorrelograma()

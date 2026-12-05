@@ -63,12 +63,16 @@ def probDePixelDeADistancia(im, x, y, dx, dy, mascara):
     array = np.bincount(indices, minlength=cantColoresPorCanal**3).astype(np.uint32)
     return array, len(nx)
 
-def crearYguardarFeatureBase():
+def crearYguardarFeatureBaseCorrelograma():
     featureBase = crearFeatureBase()
     np.save("featureBase.npy", featureBase)
 
-def cargarFeatureBase():
-    featureBase = np.load("featureBase.npy")
-    return featureBase
+def cargarFeatureBaseCorrelograma():
+    try:
+        featureBase = np.load("featureBase.npy")
+        return featureBase
+    except FileNotFoundError:
+        print("Archivo no encontrado")
+        return None     
 
-crearYguardarFeatureBase()
+crearYguardarFeatureBaseCorrelograma()

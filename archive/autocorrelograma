@@ -20,7 +20,7 @@ def crearFeatureBaseAutocorrelograma():
     n_col = n**3
     featureBase = np.zeros((len(imagenes), len(distancias), n_col), dtype=np.float32)
     porcentaje = 0
-
+    tiempoInicio = time.time()
     for numeroDeImagen, imagen in enumerate(imagenes, 1):
         im = cv2.imread(carpetaAumentadas + imagen)
         im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
@@ -50,12 +50,15 @@ def crearFeatureBaseAutocorrelograma():
 
             votos = np.diag(votos.reshape(n_col, n_col))  # solo nos interesan los vecinos del mismo color
 
-            np.divide(votos, histogramaImagen[:, None]*8*distancia, out=featureBase[numeroDeImagen-1, i], where=histogramaImagen != 0)
+            np.divide(votos, histogramaImagen*8*distancia, out=featureBase[numeroDeImagen-1, i], where=histogramaImagen != 0)
 
         valorPorcentaje = (numeroDeImagen/len(imagenes)*100)//1
-        print("Procesando imagenes: " + str(numeroDeImagen))
+        #print("Procesando imagenes: " + str(numeroDeImagen))
         if valorPorcentaje > porcentaje:
-            print(str(valorPorcentaje) + "%" + ", cantImagenesAgregadas: " + str(numeroDeImagen))
+            tiempoTranscurrido = time.time() - tiempoInicio
+            tiempoEstimadoTotal = tiempoTranscurrido / (numeroDeImagen / len(imagenes))
+            tiempoRestante = tiempoEstimadoTotal - tiempoTranscurrido
+            print(str(valorPorcentaje) + "%" + ", cantImagenesAgregadas: " + str(numeroDeImagen)+ ", tiempo estimado restante: " + f"{int(tiempoRestante)/60:2f}" + " minutos")
             porcentaje = valorPorcentaje
     return featureBase
 

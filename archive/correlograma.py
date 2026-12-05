@@ -21,7 +21,7 @@ def crearFeatureBase():
     n_col = n**3
     featureBase = np.zeros((len(imagenes), len(distancias), n_col, n_col), dtype=np.float32)
     porcentaje = 0
-
+    tiempoInicio = time.time()
     for numeroDeIm, imagen in enumerate(imagenes, 1):
         im = cv2.imread(carpetaAumentadas + imagen)
         im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
@@ -44,12 +44,16 @@ def crearFeatureBase():
                 vecino = idx[y0+oy:y1+oy, x0+ox:x1+ox]
                 votos += np.bincount((centro*n_col + vecino).ravel(), minlength=n_col*n_col)
             votos = votos.reshape(n_col, n_col)
-            np.divide(votos, histogramaImagen[:, None]*8*distancia, out=featureBase[numeroDeIm-1, i], where=histogramaImagen != 0)
+            dominador = histogramaImagen[:, None]*8*distancia
+            np.divide(votos, dominador, out=featureBase[numeroDeIm-1, i], where=dominador != 0)
 
         valorPorcentaje = (numeroDeIm/len(imagenes)*100)//1
-        print("Procesando imagenes: " + str(numeroDeIm))
+        #print("Procesando imagenes: " + str(numeroDeIm))
         if valorPorcentaje > porcentaje:
-            print(str(valorPorcentaje) + "%" + ", cantImagenesAgregadas: " + str(numeroDeIm))
+            tiempoTranscurrido = time.time() - tiempoInicio
+            tiempoEstimadoTotal = tiempoTranscurrido / (numeroDeIm / len(imagenes))
+            tiempoRestante = tiempoEstimadoTotal - tiempoTranscurrido
+            print(str(valorPorcentaje) + "%" + ", cantImagenesAgregadas: " + str(numeroDeIm)+ ", tiempo estimado restante: " + f"{int(tiempoRestante)/60:2f}" + " minutos")
             porcentaje = valorPorcentaje
     return featureBase
 

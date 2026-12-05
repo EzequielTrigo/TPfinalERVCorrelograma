@@ -54,4 +54,4 @@ def cargarFeatureBaseHistograma():
         print("Archivo no encontrado")
         return None
 
-crearYguardarFeatureBaseHistograma()
+#crearYguardarFeatureBaseHistograma()

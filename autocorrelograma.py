@@ -67,11 +67,7 @@ def calcularFeatureDeDistancia(idx, histogramaImagen, alto, ancho, distancia):
             continue
         centro = idx[y0:y1, x0:x1]
         vecino = idx[y0+oy:y1+oy, x0+ox:x1+ox]
-        mascara = centro==vecino
-        matrizCombinada = centro*n_col + vecino
-        arrayCombinadoRavel = matrizCombinada.ravel()[mascara.ravel()]
-        votos += np.bincount(arrayCombinadoRavel, minlength=n_col*n_col)
-        cantValidos += np.bincount(centro.ravel(), minlength=n_col)
+        votos += np.bincount((centro*n_col + vecino).ravel(), minlength=n_col*n_col)
 
     votos = np.diag(votos.reshape(n_col, n_col))  # solo nos interesan los vecinos del mismo color
     resultado = np.zeros(n_col, dtype=np.float32)
@@ -99,4 +95,4 @@ def cargarFeatureBaseAutocorrelograma():
         print("Archivo no encontrado")
         return None
 
-#crearYguardarFeatureBaseAutocorrelograma()
+crearYguardarFeatureBaseAutocorrelograma()

@@ -94,4 +94,4 @@ def cargarFeatureBaseCorrelograma():
         print("Archivo no encontrado")
         return None     
 
-crearYguardarFeatureBaseCorrelograma()
+#crearYguardarFeatureBaseCorrelograma()

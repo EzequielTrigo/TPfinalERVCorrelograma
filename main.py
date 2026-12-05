@@ -1,7 +1,8 @@
 from correlograma import crearFeatureBase, crearYguardarFeatureBaseCorrelograma, cargarFeatureBaseCorrelograma, calcularFeatureDeImagenCor
 from autocorrelograma import crearFeatureBaseAutocorrelograma, crearYguardarFeatureBaseAutocorrelograma, cargarFeatureBaseAutocorrelograma, calcularFeatureDeImagenAutoCor
 from histograma import crearFeatureBaseHistograma, crearYguardarFeatureBaseHistograma, cargarFeatureBaseHistograma, calcularFeatureDeImagenHistograma
-
+from aumentadorDeImagenes import crearMasImagenes
+import os
 def cargarFeatures():
     featureBaseCorrelograma = cargarFeatureBaseCorrelograma()
     featureBaseAutocorrelograma = cargarFeatureBaseAutocorrelograma()
@@ -21,7 +22,9 @@ def cargarFeatures():
     return featureBaseCorrelograma, featureBaseAutocorrelograma, featureBaseHistograma
 
 def main():
-
+    if not os.path.exists("./imagenesAumentadas/"):
+        print("Creando imagenes aumentadas...")
+        crearMasImagenes()
     featureBaseCorrelograma, featureBaseAutocorrelograma, featureBaseHistograma = cargarFeatures()
 
     

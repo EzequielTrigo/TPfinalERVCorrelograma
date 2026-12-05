@@ -99,4 +99,4 @@ def cargarFeatureBaseAutocorrelograma():
         print("Archivo no encontrado")
         return None
 
-crearYguardarFeatureBaseAutocorrelograma()
+#crearYguardarFeatureBaseAutocorrelograma()

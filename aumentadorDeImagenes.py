@@ -49,4 +49,4 @@ def eliminarImagenesVacias():
             os.remove(carpeta+imagen)
 
 #eliminarImagenesVacias()
-crearMasImagenes()
+#crearMasImagenes()

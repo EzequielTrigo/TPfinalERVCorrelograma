@@ -19,7 +19,7 @@ n_col = n**3
 def histograma(imagen,cantColoresPorCanal):
     "recibe una imagen con colores cuantizados y devuelve el histograma normalizado"
     histograma=np.bincount(imagen.ravel(), minlength=cantColoresPorCanal**3)
-    return histograma/histograma.sum()
+    return histograma
 
 def crearFeatureBaseHistograma():
     featureBase = np.zeros((len(imagenes), n_col), dtype=np.uint32)

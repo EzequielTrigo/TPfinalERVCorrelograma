@@ -17,8 +17,10 @@ colores = [[r,g,b] for r in range(cantColoresPorCanal) for g in range(cantColore
 #64*4*64=16384
 n = cantColoresPorCanal
 n_col = n**3
+porcentaje = 0
 
 def crearFeatureBaseAutocorrelograma():
+    global porcentaje
     featureBase = np.zeros((len(imagenes), len(distancias), n_col), dtype=np.float32)
     porcentaje = 0
     tiempoInicio = time.time()
@@ -29,7 +31,7 @@ def crearFeatureBaseAutocorrelograma():
             resultado = calcularFeatureDeDistancia(idx, histogramaImagen, alto, ancho, distancia)
             featureBase[numeroDeImagen-1, i]=resultado
 
-        imprimirAvance(porcentaje, tiempoInicio, numeroDeImagen)
+        imprimirAvance(tiempoInicio, numeroDeImagen)
     return featureBase
 
 def calcularFeatureDeImagenAutoCor(imagen):
@@ -41,9 +43,10 @@ def calcularFeatureDeImagenAutoCor(imagen):
         featureImagen[i]=resultado
     return featureImagen
 
-def imprimirAvance(porcentaje, tiempoInicio, numeroDeImagen):
+def imprimirAvance(tiempoInicio, numeroDeImagen):
+    global porcentaje
     valorPorcentaje = (numeroDeImagen/len(imagenes)*100)//1
-        #print("Procesando imagenes: " + str(numeroDeImagen))
+    #print("Procesando imagenes: " + str(numeroDeImagen))
     if valorPorcentaje > porcentaje:
         tiempoTranscurrido = time.time() - tiempoInicio
         tiempoEstimadoTotal = tiempoTranscurrido / (numeroDeImagen / len(imagenes))
@@ -61,7 +64,7 @@ def calcularFeatureDeDistancia(idx, histogramaImagen, alto, ancho, distancia):
         x0, x1 = max(0, -ox), min(ancho, ancho - ox)
         y0, y1 = max(0, -oy), min(alto, alto - oy)
         if x0 >= x1 or y0 >= y1:                        # offset fuera de la imagen
-            continuen
+            continue
         centro = idx[y0:y1, x0:x1]
         vecino = idx[y0+oy:y1+oy, x0+ox:x1+ox]
         mascara = centro==vecino
@@ -96,4 +99,4 @@ def cargarFeatureBaseAutocorrelograma():
         print("Archivo no encontrado")
         return None
 
-#crearYguardarFeatureBaseAutocorrelograma()
+crearYguardarFeatureBaseAutocorrelograma()

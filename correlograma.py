@@ -17,8 +17,10 @@ colores = [[r,g,b] for r in range(cantColoresPorCanal) for g in range(cantColore
 #64*4*64=16384
 n = cantColoresPorCanal
 n_col = n**3
+porcentaje = 0
 
 def crearFeatureBase():
+    global porcentaje
     featureBase = np.zeros((len(imagenes), len(distancias), n_col, n_col), dtype=np.float32)
     porcentaje = 0
     tiempoInicio = time.time()
@@ -29,10 +31,11 @@ def crearFeatureBase():
             resultado = calcularFeaturesDeDistanciaCor(idx, histogramaImagen, alto, ancho, distancia)
             featureBase[numeroDeIm-1, i]=resultado
 
-        imprimirAvance(porcentaje, tiempoInicio, numeroDeIm)
+        imprimirAvance(tiempoInicio, numeroDeIm)
     return featureBase
 
-def imprimirAvance(porcentaje, tiempoInicio, numeroDeIm):
+def imprimirAvance(tiempoInicio, numeroDeIm):
+    global porcentaje
     valorPorcentaje = (numeroDeIm/len(imagenes)*100)//1
         #print("Procesando imagenes: " + str(numeroDeIm))
     if valorPorcentaje > porcentaje:
@@ -91,4 +94,4 @@ def cargarFeatureBaseCorrelograma():
         print("Archivo no encontrado")
         return None     
 
-#crearYguardarFeatureBaseCorrelograma()
+crearYguardarFeatureBaseCorrelograma()

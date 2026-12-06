@@ -12,25 +12,26 @@ import numpy as np
 import autocorrelograma
 import correlograma
 import histograma
+from preparacionImagen import n_col
 
 carpetaAumentadas = "./imagenesAumentadas/"
 descriptores = (
     (
         "",
         correlograma.calcularFeatureDeImagenCor,
-        (len(correlograma.distancias), correlograma.n_col, correlograma.n_col),
+        (len(correlograma.distancias), n_col, n_col),
         np.float32,
     ),
     (
         "Autocorrelograma",
         autocorrelograma.calcularFeatureDeImagenAutoCor,
-        (len(autocorrelograma.distancias), autocorrelograma.n_col),
+        (len(autocorrelograma.distancias), n_col),
         np.float32,
     ),
     (
         "Histograma",
         histograma.calcularFeatureDeImagenHistograma,
-        (histograma.n_col,),
+        (n_col,),
         np.uint32,
     ),
 )

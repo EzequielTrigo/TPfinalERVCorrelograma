@@ -15,26 +15,6 @@ import histograma
 from preparacionImagen import n_col
 
 carpetaAumentadas = "./imagenesAumentadas/"
-descriptores = (
-    (
-        "",
-        correlograma.calcularFeatureDeImagenCor,
-        (len(correlograma.distancias), n_col, n_col),
-        np.float32,
-    ),
-    (
-        "Autocorrelograma",
-        autocorrelograma.calcularFeatureDeImagenAutoCor,
-        (len(autocorrelograma.distancias), n_col),
-        np.float32,
-    ),
-    (
-        "Histograma",
-        histograma.calcularFeatureDeImagenHistograma,
-        (n_col,),
-        np.uint32,
-    ),
-)
 
 
 def calcularFeatureDesdeArchivo(calcularFeature, ruta):
@@ -94,7 +74,34 @@ def cargarOCrearFeatureBase(
     return featureBase
 
 
-def cargarFeatures(procesos=None):
+def cargarFeatures(procesos=None, *, distancias=None):
+    distanciasPredeterminadas = (1, 10, 20, 40)
+    distancias = distanciasPredeterminadas if distancias is None else tuple(distancias)
+    if not distancias or any(
+        not isinstance(d, (int, np.integer)) or d < 1 for d in distancias
+    ):
+        raise ValueError("distancias debe contener enteros positivos")
+
+    sufijoDistancias = ""
+    if distancias != distanciasPredeterminadas:
+        sufijoDistancias = "_d" + "-".join(str(d) for d in distancias)
+
+    descriptores = (
+        (
+            sufijoDistancias,
+            partial(correlograma.calcularFeatureDeImagenCor, distancias=distancias),
+            (len(distancias), n_col, n_col),
+            np.float32,
+        ),
+        (
+            "Autocorrelograma" + sufijoDistancias,
+            partial(autocorrelograma.calcularFeatureDeImagenAutoCor, distancias=distancias),
+            (len(distancias), n_col),
+            np.float32,
+        ),
+        ("Histograma", histograma.calcularFeatureDeImagenHistograma, (n_col,), np.uint32),
+    )
+
     imagenes = os.listdir(carpetaAumentadas)
     if procesos is None:
         procesos = min(4, os.cpu_count() or 1)
@@ -115,13 +122,13 @@ def cargarFeatures(procesos=None):
         )
 
 
-def main(procesos=None):
+def main(procesos=None, *, distancias=None):
     if not os.path.exists(carpetaAumentadas):
         from aumentadorDeImagenes import crearMasImagenes
 
         print("Creando imagenes aumentadas...")
         crearMasImagenes()
-    cargarFeatures(procesos=procesos)
+    cargarFeatures(procesos=procesos, distancias=distancias)
 
 
 if __name__ == "__main__":

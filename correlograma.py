@@ -1,38 +1,30 @@
 import numpy as np
+
 from preparacionImagen import n_col, prepararImagen
+from vecindad import paresVecinos
 
-distancias = [1, 10, 20, 40]
 
-
-def calcularFeatureDeImagenCor(imagen):
-    "toma imagen en cv2 BGR y devuelve el feature de correlograma"
+def calcularFeatureDeImagenCor(imagen, distancias):
+    """Calcula el correlograma de una imagen BGR."""
     idx, histogramaImagen, alto, ancho = prepararImagen(imagen)
-    featureImagen = np.zeros((len(distancias), n_col, n_col), dtype=np.float32)
+    return calcularCorrelograma(idx, histogramaImagen, alto, ancho, distancias)
+
+
+def calcularCorrelograma(idx, histogramaImagen, alto, ancho, distancias):
+    votos = np.zeros((len(distancias), n_col * n_col), dtype=np.int64)
+
+    centros = idx * n_col
     for i, distancia in enumerate(distancias):
-        resultado = calcularFeaturesDeDistanciaCor(
-            idx, histogramaImagen, alto, ancho, distancia
-        )
-        featureImagen[i] = resultado
-    return featureImagen
+        for centro, vecino in paresVecinos(idx, alto, ancho, distancia, centros=centros):
+            paresDeColor = (centro + vecino).ravel()
+            votos[i] += np.bincount(paresDeColor, minlength=n_col * n_col)
 
-
-def calcularFeaturesDeDistanciaCor(idx, histogramaImagen, alto, ancho, distancia):
-    dx, dy = np.mgrid[-distancia : distancia + 1, -distancia : distancia + 1]
-    mascara = np.maximum(np.abs(dx), np.abs(dy)) == distancia
-
-    votos = np.zeros(
-        n_col * n_col, dtype=np.int64
-    )  # [color centro, color vecino] aplanado
-    for ox, oy in zip(dx[mascara], dy[mascara]):
-        x0, x1 = max(0, -ox), min(ancho, ancho - ox)
-        y0, y1 = max(0, -oy), min(alto, alto - oy)
-        if x0 >= x1 or y0 >= y1:  # offset fuera de la imagen
-            continue
-        centro = idx[y0:y1, x0:x1]
-        vecino = idx[y0 + oy : y1 + oy, x0 + ox : x1 + ox]
-        votos += np.bincount((centro * n_col + vecino).ravel(), minlength=n_col * n_col)
-    votos = votos.reshape(n_col, n_col)
-    dominador = histogramaImagen[:, None] * 8 * distancia
-    resultado = np.zeros_like(votos, dtype=np.float32)
-    np.divide(votos, dominador, out=resultado, where=dominador != 0)
+    votos = votos.reshape(len(distancias), n_col, n_col)
+    # Invertir la dirección del par intercambia el color central y el vecino.
+    votos = votos + votos.swapaxes(1, 2)
+    denominador = (
+        8 * np.asarray(distancias)[:, None, None] * histogramaImagen[None, :, None]
+    )
+    resultado = np.zeros(votos.shape, dtype=np.float32)
+    np.divide(votos, denominador, out=resultado, where=denominador != 0)
     return resultado

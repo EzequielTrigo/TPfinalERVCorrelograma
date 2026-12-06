@@ -1,6 +1,10 @@
+import argparse
 import os
 import tempfile
 import time
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from itertools import batched
 
 import cv2
 import numpy as np
@@ -8,7 +12,6 @@ import numpy as np
 import autocorrelograma
 import correlograma
 import histograma
-from aumentadorDeImagenes import crearMasImagenes
 
 carpetaAumentadas = "./imagenesAumentadas/"
 descriptores = (
@@ -33,7 +36,28 @@ descriptores = (
 )
 
 
-def cargarOCrearFeatureBase(sufijo, calcularFeature, forma, dtype, imagenes):
+def calcularFeatureDesdeArchivo(calcularFeature, ruta):
+    imagen = cv2.imread(ruta)
+    if imagen is None:
+        raise ValueError(f"No se pudo leer la imagen: {ruta}")
+    return calcularFeature(imagen)
+
+
+def calcularFeatures(calcularFeature, imagenes, executor, tamanoLote):
+    calcular = partial(calcularFeatureDesdeArchivo, calcularFeature)
+    rutas = (os.path.join(carpetaAumentadas, nombre) for nombre in imagenes)
+    if executor is None:
+        yield from map(calcular, rutas)
+        return
+
+    # Acota la cantidad de tareas y resultados pendientes.
+    for lote in batched(rutas, tamanoLote):
+        yield from executor.map(calcular, lote)
+
+
+def cargarOCrearFeatureBase(
+    sufijo, calcularFeature, forma, dtype, imagenes, executor=None, tamanoLote=1
+):
     archivo = f"featureBase{sufijo}.npy"
     try:
         return np.load(archivo)
@@ -43,12 +67,9 @@ def cargarOCrearFeatureBase(sufijo, calcularFeature, forma, dtype, imagenes):
     featureBase = np.empty((len(imagenes), *forma), dtype=dtype)
     tiempoInicio = time.monotonic()
     porcentajeAnterior = 0
-    for numero, nombre in enumerate(imagenes, 1):
-        ruta = os.path.join(carpetaAumentadas, nombre)
-        imagen = cv2.imread(ruta)
-        if imagen is None:
-            raise ValueError(f"No se pudo leer la imagen: {ruta}")
-        featureBase[numero - 1] = calcularFeature(imagen)
+    resultados = calcularFeatures(calcularFeature, imagenes, executor, tamanoLote)
+    for numero, feature in enumerate(resultados, 1):
+        featureBase[numero - 1] = feature
 
         avance = numero / len(imagenes)
         porcentaje = int(avance * 100)
@@ -60,6 +81,7 @@ def cargarOCrearFeatureBase(sufijo, calcularFeature, forma, dtype, imagenes):
             )
             porcentajeAnterior = porcentaje
 
+    # Un save más fancy
     temporal = tempfile.NamedTemporaryFile(dir=".", suffix=".npy", delete=False)
     try:
         with temporal:
@@ -71,20 +93,47 @@ def cargarOCrearFeatureBase(sufijo, calcularFeature, forma, dtype, imagenes):
     return featureBase
 
 
-def cargarFeatures():
+def cargarFeatures(procesos=None):
     imagenes = os.listdir(carpetaAumentadas)
-    return tuple(
-        cargarOCrearFeatureBase(sufijo, calcularFeature, forma, dtype, imagenes)
-        for sufijo, calcularFeature, forma, dtype in descriptores
-    )
+    if procesos is None:
+        procesos = min(4, os.cpu_count() or 1)
+    if procesos < 1:
+        raise ValueError("procesos debe ser al menos 1")
+
+    if procesos == 1 or len(imagenes) < 2:
+        return tuple(
+            cargarOCrearFeatureBase(*descriptor, imagenes)
+            for descriptor in descriptores
+        )
+
+    procesos = min(procesos, len(imagenes))
+    with ProcessPoolExecutor(max_workers=procesos) as executor:
+        return tuple(
+            cargarOCrearFeatureBase(*descriptor, imagenes, executor, 4 * procesos)
+            for descriptor in descriptores
+        )
 
 
-def main():
+def main(procesos=None):
     if not os.path.exists(carpetaAumentadas):
+        from aumentadorDeImagenes import crearMasImagenes
+
         print("Creando imagenes aumentadas...")
         crearMasImagenes()
-    cargarFeatures()
+    cargarFeatures(procesos=procesos)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(
+        description="Crea o carga las bases de caracteristicas."
+    )
+    parser.add_argument(
+        "--procesos",
+        type=int,
+        metavar="N",
+        help="cantidad de procesos para crear las bases (por defecto: hasta 4; 1: secuencial)",
+    )
+    args = parser.parse_args()
+    if args.procesos is not None and args.procesos < 1:
+        parser.error("--procesos debe ser al menos 1")
+    main(procesos=args.procesos)

@@ -4,6 +4,9 @@ def d1(f1, f2):
     return np.sum(np.abs(f1 - f2) / (1.0 + f1 + f2),axis=1)
 
 def comparador(featureImagen, featureBase, nombresImagenes):
+    if len(featureBase) == 0:
+        return []
+
     vec_imagen = featureImagen.ravel().astype(np.float32, copy = False)
     vec_de_base = featureBase.reshape(len(featureBase),-1)
     vec_distancias = np.empty(len(vec_de_base))

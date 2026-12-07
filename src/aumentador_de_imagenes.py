@@ -86,19 +86,11 @@ def aumentar_imagen(ruta, destino, transformacion):
         max(1, round(alto * ESCALA_IMAGEN)),
     )
 
-    # Mantiene el reescalado :p
-    im = cv2.resize(
-        im,
-        None if transformacion == "hue" else tamano,
-        fx=max(ESCALA_IMAGEN, 1 / ancho),
-        fy=max(ESCALA_IMAGEN, 1 / alto),
-        interpolation=cv2.INTER_AREA,
-    )
-    original = cv2.cvtColor(im, cv2.COLOR_BGR2RGB) if transformacion == "hue" else im
+    im = cv2.resize(im, tamano, interpolation=cv2.INTER_AREA)
     generarVariantes = variantes_hue if transformacion == "hue" else variantes_luminosidad
     # Hace que GrabCut sea reproducible con cualquier reparto entre procesos.
     cv2.setRNGSeed(0)
-    for version, variante in enumerate((original, *generarVariantes(im))):
+    for version, variante in enumerate((im, *generarVariantes(im))):
         salida = destino / f"{ruta.stem}v{version}.jpg"
         if not cv2.imwrite(str(salida), variante):
             raise OSError(f"No se pudo guardar la imagen: {salida}")

@@ -38,6 +38,7 @@ def query(
     base,
     descriptor="autocorrelograma",
     distancias=DISTANCIAS_PREDETERMINADAS,
+    dbNames=None,
     *,
     top_k=10,
 ):
@@ -50,7 +51,20 @@ def query(
         feature = calcular_histograma(imagen)
     else:
         raise ValueError(f"Descriptor desconocido: {descriptor!r}")
-    return comparador(feature, base, top_k=top_k)
+    return comparador(feature, base, nombresImagenes=dbNames, top_k=top_k)
+
+
+def rank(
+    queryName, imagen, dbNames, base, descriptor, distancias=DISTANCIAS_PREDETERMINADAS
+):
+    """Devuelve rank(Q), la posición de la query que esperábamos ver"""
+    results = query(
+        imagen, base, descriptor, distancias=distancias, dbNames=dbNames, top_k=None
+    )
+    for puesto, (nombre, _) in enumerate(results, start=1):
+        if nombre == queryName:
+            return puesto
+    return None
 
 
 def r_measure(ranks):

@@ -1,7 +1,9 @@
 import numpy as np
 
+DISTANCIAS_PREDETERMINADAS = (1, 10, 20, 40)
 
-def paresVecinos(idx, alto, ancho, distancia, *, centros=None):
+
+def pares_vecinos(idx, alto, ancho, distancia, *, centros=None):
     """Devuelve pares orientados, con centros opcionales precalculados."""
     if centros is None:
         centros = idx

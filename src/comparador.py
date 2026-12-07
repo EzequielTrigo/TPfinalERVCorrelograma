@@ -1,0 +1,53 @@
+import numpy as np
+
+from .descriptores import (
+    calcular_autocorrelograma,
+    calcular_correlograma,
+    calcular_histograma,
+)
+from .vecindad import DISTANCIAS_PREDETERMINADAS
+
+
+def d1(f1, f2):
+    return np.sum(np.abs(f1 - f2) / (1.0 + f1 + f2), axis=1)
+
+
+def comparador(featureImagen, featureBase, nombresImagenes=None, top_k=10, f_comp=d1):
+    if len(featureBase) == 0:
+        return []
+
+    vec_imagen = featureImagen.ravel().astype(np.float32, copy=False)
+    vec_de_base = featureBase.reshape(len(featureBase), -1)
+    vec_distancias = np.empty(len(vec_de_base))
+
+    for i in range(0, len(vec_de_base), 1000):
+        bloque = vec_de_base[i : i + 1000].astype(np.float32, copy=False)
+        vec_distancias[i : i + 1000] = f_comp(vec_imagen, bloque)
+    indices = np.argsort(vec_distancias)[:top_k]
+    return [
+        (
+            nombresImagenes[i] if nombresImagenes is not None else i,
+            float(vec_distancias[i]),
+        )
+        for i in indices
+    ]
+
+
+def query(
+    imagen,
+    base,
+    descriptor="autocorrelograma",
+    distancias=DISTANCIAS_PREDETERMINADAS,
+    *,
+    top_k=10,
+):
+    """Busca los descriptores más cercanos al de la imagen, por distancia."""
+    if descriptor == "autocorrelograma":
+        feature = calcular_autocorrelograma(imagen, distancias)
+    elif descriptor == "correlograma":
+        feature = calcular_correlograma(imagen, distancias)
+    elif descriptor == "histograma":
+        feature = calcular_histograma(imagen)
+    else:
+        raise ValueError(f"Descriptor desconocido: {descriptor!r}")
+    return comparador(feature, base, top_k=top_k)

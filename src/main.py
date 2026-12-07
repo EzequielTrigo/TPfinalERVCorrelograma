@@ -10,24 +10,31 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-import autocorrelograma
-import correlograma
-import histograma
-from aumentadorDeImagenes import crearMasImagenes, destinos, transformacionPredeterminada
-from preparacionImagen import n_col
+from .aumentador_de_imagenes import (
+    CARPETAS_AUMENTADAS,
+    TRANSFORMACION_PREDETERMINADA,
+    crear_imagenes_aumentadas,
+)
+from .descriptores import (
+    calcular_autocorrelograma,
+    calcular_correlograma,
+    calcular_histograma,
+)
+from .preparacion_imagen import NUM_COLORES
+from .vecindad import DISTANCIAS_PREDETERMINADAS
 
-rutaFeatureBases = Path("bin/featurebases")
+RUTA_FEATURE_BASES = Path("bin/featurebases")
 
 
-def calcularFeatureDesdeArchivo(calcularFeature, ruta):
+def _calcular_desde_archivo(calcularFeature, ruta):
     imagen = cv2.imread(str(ruta))
     if imagen is None:
         raise ValueError(f"No se pudo leer la imagen: {ruta}")
     return calcularFeature(imagen)
 
 
-def calcularFeatures(calcularFeature, imagenes, executor, procesos):
-    calcular = partial(calcularFeatureDesdeArchivo, calcularFeature)
+def _calcular_descriptores(calcularFeature, imagenes, executor, procesos):
+    calcular = partial(_calcular_desde_archivo, calcularFeature)
     if executor is None:
         yield from map(calcular, imagenes)
         return
@@ -37,7 +44,7 @@ def calcularFeatures(calcularFeature, imagenes, executor, procesos):
         yield from executor.map(calcular, lote)
 
 
-def cargarOCrearFeatureBase(
+def _cargar_o_crear_base(
     sufijo,
     calcularFeature,
     forma,
@@ -63,7 +70,7 @@ def cargarOCrearFeatureBase(
     featureBase = np.empty(formaCompleta, dtype=dtype)
     tiempoInicio = time.monotonic()
     porcentajeAnterior = 0
-    resultados = calcularFeatures(calcularFeature, imagenes, executor, procesos)
+    resultados = _calcular_descriptores(calcularFeature, imagenes, executor, procesos)
     for numero, feature in enumerate(resultados, 1):
         featureBase[numero - 1] = feature
 
@@ -78,7 +85,9 @@ def cargarOCrearFeatureBase(
             porcentajeAnterior = porcentaje
 
     # Un save más fancy
-    temporal = tempfile.NamedTemporaryFile(dir=carpetaBases, suffix=".npy", delete=False)
+    temporal = tempfile.NamedTemporaryFile(
+        dir=carpetaBases, suffix=".npy", delete=False
+    )
     try:
         with temporal:
             np.save(temporal, featureBase)
@@ -89,34 +98,38 @@ def cargarOCrearFeatureBase(
     return featureBase
 
 
-def cargarFeatures(
-    procesos=None, *, distancias=None, transformacion=transformacionPredeterminada
+def cargar_bases(
+    procesos=None, *, distancias=None, transformacion=TRANSFORMACION_PREDETERMINADA
 ):
-    distanciasPredeterminadas = (1, 10, 20, 40)
-    distancias = distanciasPredeterminadas if distancias is None else tuple(distancias)
+    distancias = DISTANCIAS_PREDETERMINADAS if distancias is None else tuple(distancias)
     if not distancias or any(
         not isinstance(d, (int, np.integer)) or d < 1 for d in distancias
     ):
         raise ValueError("distancias debe contener enteros positivos")
 
     sufijoDistancias = ""
-    if distancias != distanciasPredeterminadas:
+    if distancias != DISTANCIAS_PREDETERMINADAS:
         sufijoDistancias = "_d" + "-".join(str(d) for d in distancias)
 
     descriptores = (
         (
             sufijoDistancias,
-            partial(correlograma.calcularFeatureDeImagenCor, distancias=distancias),
-            (len(distancias), n_col, n_col),
+            partial(calcular_correlograma, distancias=distancias),
+            (len(distancias), NUM_COLORES, NUM_COLORES),
             np.float32,
         ),
         (
             "Autocorrelograma" + sufijoDistancias,
-            partial(autocorrelograma.calcularFeatureDeImagenAutoCor, distancias=distancias),
-            (len(distancias), n_col),
+            partial(calcular_autocorrelograma, distancias=distancias),
+            (len(distancias), NUM_COLORES),
             np.float32,
         ),
-        ("Histograma", histograma.calcularFeatureDeImagenHistograma, (n_col,), np.uint32),
+        (
+            "Histograma",
+            calcular_histograma,
+            (NUM_COLORES,),
+            np.uint32,
+        ),
     )
 
     if procesos is None:
@@ -124,16 +137,18 @@ def cargarFeatures(
     if procesos < 1:
         raise ValueError("procesos debe ser al menos 1")
 
-    with os.scandir(destinos[transformacion]) as entradas:
-        archivos = [(Path(e.path), e.stat().st_mtime_ns) for e in entradas if e.is_file()]
+    with os.scandir(CARPETAS_AUMENTADAS[transformacion]) as entradas:
+        archivos = [
+            (Path(e.path), e.stat().st_mtime_ns) for e in entradas if e.is_file()
+        ]
     imagenes = [ruta for ruta, _ in archivos]
     ultimaModificacion = max((fecha for _, fecha in archivos), default=0)
 
-    carpetaBases = rutaFeatureBases / transformacion
+    carpetaBases = RUTA_FEATURE_BASES / transformacion
     carpetaBases.mkdir(parents=True, exist_ok=True)
     procesos = min(procesos, max(1, len(imagenes)))
     cargarBase = partial(
-        cargarOCrearFeatureBase,
+        _cargar_o_crear_base,
         carpetaBases=carpetaBases,
         imagenes=imagenes,
         ultimaModificacion=ultimaModificacion,
@@ -144,16 +159,19 @@ def cargarFeatures(
 
     with ProcessPoolExecutor(max_workers=procesos) as executor:
         return tuple(
-            cargarBase(*descriptor, executor=executor)
-            for descriptor in descriptores
+            cargarBase(*descriptor, executor=executor) for descriptor in descriptores
         )
 
 
-def main(procesos=None, *, distancias=None, transformacion=transformacionPredeterminada):
-    if not Path(destinos[transformacion]).is_dir():
+def main(
+    procesos=None, *, distancias=None, transformacion=TRANSFORMACION_PREDETERMINADA
+):
+    if not Path(CARPETAS_AUMENTADAS[transformacion]).is_dir():
         print("Creando imagenes aumentadas...")
-        crearMasImagenes(transformacion, procesos=procesos)
-    cargarFeatures(procesos=procesos, distancias=distancias, transformacion=transformacion)
+        crear_imagenes_aumentadas(transformacion, procesos=procesos)
+    cargar_bases(
+        procesos=procesos, distancias=distancias, transformacion=transformacion
+    )
 
 
 if __name__ == "__main__":
@@ -168,8 +186,8 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--transformacion",
-        choices=destinos,
-        default=transformacionPredeterminada,
+        choices=CARPETAS_AUMENTADAS,
+        default=TRANSFORMACION_PREDETERMINADA,
         help="transformación de las imágenes y subcarpeta de bin/featurebases (por defecto: %(default)s)",
     )
     args = parser.parse_args()

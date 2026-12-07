@@ -9,12 +9,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from autocorrelograma import calcularFeatureDeImagenAutoCor
-from aumentadorDeImagenes import destinos, transformacionPredeterminada
-from comparador import comparador
-from correlograma import calcularFeatureDeImagenCor
-from histograma import calcularFeatureDeImagenHistograma
-from main import cargarFeatures
+from .aumentador_de_imagenes import CARPETAS_AUMENTADAS, TRANSFORMACION_PREDETERMINADA
+from .comparador import comparador
+from .descriptores import (
+    calcular_autocorrelograma,
+    calcular_correlograma,
+    calcular_histograma,
+)
+from .main import cargar_bases
 
 
 class PruebasDeBusqueda(unittest.TestCase):
@@ -22,9 +24,9 @@ class PruebasDeBusqueda(unittest.TestCase):
     def setUpClass(cls):
         distancias = (1, 10, 20, 40)
         cls.extractores = (
-            partial(calcularFeatureDeImagenCor, distancias=distancias),
-            partial(calcularFeatureDeImagenAutoCor, distancias=distancias),
-            calcularFeatureDeImagenHistograma,
+            partial(calcular_correlograma, distancias=distancias),
+            partial(calcular_autocorrelograma, distancias=distancias),
+            calcular_histograma,
         )
         colores = {
             "rojo.png": (32, 32, 192),
@@ -33,7 +35,7 @@ class PruebasDeBusqueda(unittest.TestCase):
         }
 
         with tempfile.TemporaryDirectory() as temporal, chdir(temporal):
-            carpeta = Path(destinos[transformacionPredeterminada])
+            carpeta = Path(CARPETAS_AUMENTADAS[TRANSFORMACION_PREDETERMINADA])
             carpeta.mkdir()
             for nombre, color in colores.items():
                 imagen = np.empty((48, 48, 3), dtype=np.uint8)
@@ -44,8 +46,8 @@ class PruebasDeBusqueda(unittest.TestCase):
             cls.nombres = os.listdir(carpeta)
             cls.consulta = cv2.imread(str(carpeta / "rojo.png"))
             with redirect_stdout(io.StringIO()):
-                cargarFeatures(procesos=1, distancias=distancias)
-                cls.bases = cargarFeatures(procesos=1, distancias=distancias)
+                cargar_bases(procesos=1, distancias=distancias)
+                cls.bases = cargar_bases(procesos=1, distancias=distancias)
 
     def test_consulta_exacta_en_las_tres_bases(self):
         for calcular, base in zip(self.extractores, self.bases):

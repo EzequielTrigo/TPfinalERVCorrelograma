@@ -5,6 +5,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from itertools import batched
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -12,43 +13,57 @@ import numpy as np
 import autocorrelograma
 import correlograma
 import histograma
+from aumentadorDeImagenes import crearMasImagenes, destinos, transformacionPredeterminada
 from preparacionImagen import n_col
 
-carpetaAumentadas = "./imagenesAumentadas/"
+rutaFeatureBases = Path("bin/featurebases")
 
 
 def calcularFeatureDesdeArchivo(calcularFeature, ruta):
-    imagen = cv2.imread(ruta)
+    imagen = cv2.imread(str(ruta))
     if imagen is None:
         raise ValueError(f"No se pudo leer la imagen: {ruta}")
     return calcularFeature(imagen)
 
 
-def calcularFeatures(calcularFeature, imagenes, executor, tamanoLote):
+def calcularFeatures(calcularFeature, imagenes, executor, procesos):
     calcular = partial(calcularFeatureDesdeArchivo, calcularFeature)
-    rutas = (os.path.join(carpetaAumentadas, nombre) for nombre in imagenes)
     if executor is None:
-        yield from map(calcular, rutas)
+        yield from map(calcular, imagenes)
         return
 
     # Acota la cantidad de tareas y resultados pendientes.
-    for lote in batched(rutas, tamanoLote):
+    for lote in batched(imagenes, 4 * procesos):
         yield from executor.map(calcular, lote)
 
 
 def cargarOCrearFeatureBase(
-    sufijo, calcularFeature, forma, dtype, imagenes, executor=None, tamanoLote=1
+    sufijo,
+    calcularFeature,
+    forma,
+    dtype,
+    *,
+    carpetaBases,
+    imagenes,
+    ultimaModificacion,
+    procesos,
+    executor=None,
 ):
-    archivo = f"featureBase{sufijo}.npy"
+    archivo = carpetaBases / f"featureBase{sufijo}.npy"
+    formaCompleta = (len(imagenes), *forma)
     try:
-        return np.load(archivo)
+        if archivo.stat().st_mtime_ns >= ultimaModificacion:
+            base = np.load(archivo)
+            if base.shape == formaCompleta:
+                return base
     except FileNotFoundError:
-        print(f"Creando {archivo}...")
+        pass
 
-    featureBase = np.empty((len(imagenes), *forma), dtype=dtype)
+    print(f"Creando {archivo}...")
+    featureBase = np.empty(formaCompleta, dtype=dtype)
     tiempoInicio = time.monotonic()
     porcentajeAnterior = 0
-    resultados = calcularFeatures(calcularFeature, imagenes, executor, tamanoLote)
+    resultados = calcularFeatures(calcularFeature, imagenes, executor, procesos)
     for numero, feature in enumerate(resultados, 1):
         featureBase[numero - 1] = feature
 
@@ -63,7 +78,7 @@ def cargarOCrearFeatureBase(
             porcentajeAnterior = porcentaje
 
     # Un save más fancy
-    temporal = tempfile.NamedTemporaryFile(dir=".", suffix=".npy", delete=False)
+    temporal = tempfile.NamedTemporaryFile(dir=carpetaBases, suffix=".npy", delete=False)
     try:
         with temporal:
             np.save(temporal, featureBase)
@@ -74,7 +89,9 @@ def cargarOCrearFeatureBase(
     return featureBase
 
 
-def cargarFeatures(procesos=None, *, distancias=None):
+def cargarFeatures(
+    procesos=None, *, distancias=None, transformacion=transformacionPredeterminada
+):
     distanciasPredeterminadas = (1, 10, 20, 40)
     distancias = distanciasPredeterminadas if distancias is None else tuple(distancias)
     if not distancias or any(
@@ -102,33 +119,41 @@ def cargarFeatures(procesos=None, *, distancias=None):
         ("Histograma", histograma.calcularFeatureDeImagenHistograma, (n_col,), np.uint32),
     )
 
-    imagenes = os.listdir(carpetaAumentadas)
     if procesos is None:
         procesos = min(4, os.cpu_count() or 1)
     if procesos < 1:
         raise ValueError("procesos debe ser al menos 1")
 
-    if procesos == 1 or len(imagenes) < 2:
-        return tuple(
-            cargarOCrearFeatureBase(*descriptor, imagenes)
-            for descriptor in descriptores
-        )
+    with os.scandir(destinos[transformacion]) as entradas:
+        archivos = [(Path(e.path), e.stat().st_mtime_ns) for e in entradas if e.is_file()]
+    imagenes = [ruta for ruta, _ in archivos]
+    ultimaModificacion = max((fecha for _, fecha in archivos), default=0)
 
-    procesos = min(procesos, len(imagenes))
+    carpetaBases = rutaFeatureBases / transformacion
+    carpetaBases.mkdir(parents=True, exist_ok=True)
+    procesos = min(procesos, max(1, len(imagenes)))
+    cargarBase = partial(
+        cargarOCrearFeatureBase,
+        carpetaBases=carpetaBases,
+        imagenes=imagenes,
+        ultimaModificacion=ultimaModificacion,
+        procesos=procesos,
+    )
+    if procesos == 1:
+        return tuple(cargarBase(*descriptor) for descriptor in descriptores)
+
     with ProcessPoolExecutor(max_workers=procesos) as executor:
         return tuple(
-            cargarOCrearFeatureBase(*descriptor, imagenes, executor, 4 * procesos)
+            cargarBase(*descriptor, executor=executor)
             for descriptor in descriptores
         )
 
 
-def main(procesos=None, *, distancias=None):
-    if not os.path.exists(carpetaAumentadas):
-        from aumentadorDeImagenes import crearMasImagenes
-
+def main(procesos=None, *, distancias=None, transformacion=transformacionPredeterminada):
+    if not Path(destinos[transformacion]).is_dir():
         print("Creando imagenes aumentadas...")
-        crearMasImagenes()
-    cargarFeatures(procesos=procesos, distancias=distancias)
+        crearMasImagenes(transformacion, procesos=procesos)
+    cargarFeatures(procesos=procesos, distancias=distancias, transformacion=transformacion)
 
 
 if __name__ == "__main__":
@@ -139,9 +164,15 @@ if __name__ == "__main__":
         "--procesos",
         type=int,
         metavar="N",
-        help="cantidad de procesos para crear las bases (por defecto: hasta 4; 1: secuencial)",
+        help="cantidad de procesos para aumentar imágenes y crear las bases (por defecto: hasta 4; 1: secuencial)",
+    )
+    parser.add_argument(
+        "--transformacion",
+        choices=destinos,
+        default=transformacionPredeterminada,
+        help="transformación de las imágenes y subcarpeta de bin/featurebases (por defecto: %(default)s)",
     )
     args = parser.parse_args()
     if args.procesos is not None and args.procesos < 1:
         parser.error("--procesos debe ser al menos 1")
-    main(procesos=args.procesos)
+    main(procesos=args.procesos, transformacion=args.transformacion)

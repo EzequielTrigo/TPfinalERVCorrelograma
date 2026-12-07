@@ -10,10 +10,11 @@ import cv2
 import numpy as np
 
 from autocorrelograma import calcularFeatureDeImagenAutoCor
+from aumentadorDeImagenes import destinos, transformacionPredeterminada
 from comparador import comparador
 from correlograma import calcularFeatureDeImagenCor
 from histograma import calcularFeatureDeImagenHistograma
-from main import cargarFeatures, carpetaAumentadas
+from main import cargarFeatures
 
 
 class PruebasDeBusqueda(unittest.TestCase):
@@ -32,7 +33,7 @@ class PruebasDeBusqueda(unittest.TestCase):
         }
 
         with tempfile.TemporaryDirectory() as temporal, chdir(temporal):
-            carpeta = Path(carpetaAumentadas)
+            carpeta = Path(destinos[transformacionPredeterminada])
             carpeta.mkdir()
             for nombre, color in colores.items():
                 imagen = np.empty((48, 48, 3), dtype=np.uint8)

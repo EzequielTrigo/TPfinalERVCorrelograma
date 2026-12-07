@@ -1,52 +1,171 @@
+import argparse
 import os
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from itertools import batched
+from pathlib import Path
+
 import cv2
-from skimage import color
 import numpy as np
+from skimage import color
 
 carpeta = "./archive/images_compressed/"
-carpetaAumentadas = "./imagenesAumentadas/"
+transformacionPredeterminada = "luminosidad"
+destinos = {
+    "hue": "./imagenesAumentadas/",
+    "luminosidad": "./imagenesAumentadasLuminosidad/",
+}
 
-imagenes = os.listdir(carpeta)
 scalarResize = 0.5
-def moverHue(imHSV,angulo):
-    imHSV[:, :, 0] = (imHSV[:, :, 0] + angulo/360) % 1.0
-    imRGB=color.hsv2rgb(imHSV)
-    imRGB = (imRGB * 255).clip(0, 255).astype(np.uint8)
-    return cv2.cvtColor(imRGB, cv2.COLOR_RGB2BGR)
+paletasRGB = (
+    ((25, 55, 110), (165, 210, 245)),  # Azul
+    ((110, 24, 55), (245, 180, 200)),  # Bordó
+)
 
-def crearMasImagenes():
-    if not os.path.exists("./imagenesAumentadas"):
-        os.mkdir("imagenesAumentadas/")
-    porcentaje=0
-    i=0
-    for imagen in imagenes:
-        im = cv2.imread(carpeta+imagen)
-        im = cv2.resize(im, None, fx=scalarResize, fy=scalarResize, interpolation=cv2.INTER_AREA)
-        im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
-        cv2.imwrite(carpetaAumentadas+imagen[0:-4]+"v0.jpg", im)
 
-        imRGB = color.rgb2hsv(im)
-        im2 = moverHue(imRGB.copy(), 120)
-        cv2.imwrite(carpetaAumentadas+imagen[0:-4]+"v1.jpg", im2)
+def mascaraPrenda(imagen):
+    """Estima la prenda con GrabCut usando el borde exterior como fondo."""
+    alto, ancho = imagen.shape[:2]
+    if min(alto, ancho) < 3:
+        return np.zeros((alto, ancho), dtype=bool)
 
-        im3 = moverHue(imRGB.copy(), 240)
-        cv2.imwrite(carpetaAumentadas+imagen[0:-4]+"v2.jpg", im3)
-        
-        i+=1
-        valorPorcentaje=(i/len(imagenes)*100)//1 
-        if (valorPorcentaje > porcentaje):
-            print(str(valorPorcentaje)+"%"+", cantImagenesAgregadas: "+str(i*3))
-            porcentaje=valorPorcentaje
+    margen = max(1, round(min(alto, ancho) * 0.02))
+    rectangulo = (margen, margen, ancho - 2 * margen, alto - 2 * margen)
+    mascara = np.zeros((alto, ancho), dtype=np.uint8)
+    # En imágenes diminutas GrabCut no tiene suficientes muestras de primer plano.
+    if rectangulo[2] * rectangulo[3] < 5:
+        return mascara.astype(bool)
+
+    modeloFondo = np.zeros((1, 65), dtype=np.float64)
+    modeloPrenda = np.zeros_like(modeloFondo)
+    cv2.grabCut(
+        imagen, mascara, rectangulo, modeloFondo, modeloPrenda, 3, cv2.GC_INIT_WITH_RECT
+    )
+    if not np.any(mascara == cv2.GC_PR_FGD):
+        # Si el rectángulo no alcanza, se usa el centro como muestra de la prenda.
+        mascara.fill(cv2.GC_BGD)
+        mascara[margen:-margen, margen:-margen] = cv2.GC_PR_BGD
+        centro = (ancho // 2, alto // 2)
+        region = (round(ancho * 0.30), round(alto * 0.30))
+        muestra = (round(ancho * 0.08), round(alto * 0.08))
+        cv2.ellipse(mascara, centro, region, 0, 0, 360, cv2.GC_PR_FGD, -1)
+        cv2.ellipse(mascara, centro, muestra, 0, 0, 360, cv2.GC_FGD, -1)
+        cv2.grabCut(
+            imagen, mascara, None, modeloFondo, modeloPrenda, 3, cv2.GC_INIT_WITH_MASK
+        )
+    return (mascara == cv2.GC_FGD) | (mascara == cv2.GC_PR_FGD)
+
+
+def variantesLuminosidad(imagen):
+    mascara = mascaraPrenda(imagen)
+    luminosidad = cv2.cvtColor(imagen, cv2.COLOR_BGR2GRAY)
+    for oscuro, claro in paletasRGB:
+        mapaBGR = np.rint(np.linspace(oscuro[::-1], claro[::-1], 256))
+        recoloreada = imagen.copy()
+        recoloreada[mascara] = mapaBGR[luminosidad[mascara]].astype(np.uint8)
+        yield recoloreada
+
+
+def variantesHue(imagen):
+    mascara = mascaraPrenda(imagen)
+    imHSV = color.rgb2hsv(cv2.cvtColor(imagen, cv2.COLOR_BGR2RGB))
+    for angulo in (120, 240):
+        varianteHSV = imHSV.copy()
+        varianteHSV[mascara, 0] = (imHSV[mascara, 0] + angulo / 360) % 1.0
+        imRGB = (color.hsv2rgb(varianteHSV) * 255).clip(0, 255).astype(np.uint8)
+        yield cv2.cvtColor(imRGB, cv2.COLOR_RGB2BGR)
+
+
+def aumentarImagen(ruta, destino, transformacion):
+    im = cv2.imread(str(ruta))
+    if im is None:
+        raise ValueError(f"No se pudo leer la imagen: {ruta}")
+    alto, ancho = im.shape[:2]
+    tamano = (
+        max(1, round(ancho * scalarResize)),
+        max(1, round(alto * scalarResize)),
+    )
+
+    # Mantiene el reescalado :p
+    im = cv2.resize(
+        im,
+        None if transformacion == "hue" else tamano,
+        fx=max(scalarResize, 1 / ancho),
+        fy=max(scalarResize, 1 / alto),
+        interpolation=cv2.INTER_AREA,
+    )
+    original = cv2.cvtColor(im, cv2.COLOR_BGR2RGB) if transformacion == "hue" else im
+    generarVariantes = variantesHue if transformacion == "hue" else variantesLuminosidad
+    # Hace que GrabCut sea reproducible con cualquier reparto entre procesos.
+    cv2.setRNGSeed(0)
+    for version, variante in enumerate((original, *generarVariantes(im))):
+        salida = destino / f"{ruta.stem}v{version}.jpg"
+        if not cv2.imwrite(str(salida), variante):
+            raise OSError(f"No se pudo guardar la imagen: {salida}")
+
+
+def procesarImagenes(aumentar, imagenes, procesos):
+    if procesos <= 1:
+        yield from map(aumentar, imagenes)
+        return
+
+    # Limita los hilos internos de OpenCV para evitar sobrecargar el CPU.
+    with ProcessPoolExecutor(
+        max_workers=procesos, initializer=cv2.setNumThreads, initargs=(1,)
+    ) as executor:
+        for lote in batched(imagenes, 4 * procesos):
+            yield from executor.map(aumentar, lote)
+
+
+def crearMasImagenes(transformacion=transformacionPredeterminada, *, procesos=None):
+    if procesos is None:
+        procesos = min(4, os.cpu_count() or 1)
+    if procesos < 1:
+        raise ValueError("procesos debe ser al menos 1")
+
+    destino = Path(destinos[transformacion])
+    imagenes = sorted(ruta for ruta in Path(carpeta).iterdir() if ruta.is_file())
+    destino.mkdir(exist_ok=True)
+    procesos = min(procesos, len(imagenes))
+    # Mantiene el orden de escritura si dos entradas comparten nombre de salida.
+    if len({ruta.stem.casefold() for ruta in imagenes}) < len(imagenes):
+        procesos = 1
+
+    aumentar = partial(aumentarImagen, destino=destino, transformacion=transformacion)
+    porcentaje = 0
+    for i, _ in enumerate(procesarImagenes(aumentar, imagenes, procesos), 1):
+        valorPorcentaje = i * 100 // len(imagenes)
+        if valorPorcentaje > porcentaje:
+            print(f"{valorPorcentaje}%, cantImagenesAgregadas: {i * 3}", flush=True)
+            porcentaje = valorPorcentaje
+
 
 def eliminarImagenesVacias():
-    if not os.path.exists("./imagenesAumentadas"):
-        os.mkdir("imagenesAumentadas/")
-    i=0
-    for imagen in imagenes:
-        im = cv2.imread(carpeta+imagen)
+    for imagen in os.listdir(carpeta):
+        im = cv2.imread(carpeta + imagen)
         if im is None:
             print("Elimino: " + imagen)
-            os.remove(carpeta+imagen)
+            os.remove(carpeta + imagen)
 
-#eliminarImagenesVacias()
-#crearMasImagenes()
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Genera variantes de color de las imágenes.",
+        epilog="Salidas: hue en imagenesAumentadas/, luminosidad en imagenesAumentadasLuminosidad/.",
+    )
+    parser.add_argument(
+        "--transformacion",
+        choices=destinos,
+        default=transformacionPredeterminada,
+        help="hue rota el tono, luminosidad aplica paletas azul y bordó (por defecto: %(default)s)",
+    )
+    parser.add_argument(
+        "--procesos",
+        type=int,
+        metavar="N",
+        help="cantidad de procesos para aumentar las imágenes (por defecto: hasta 4; 1: secuencial)",
+    )
+    args = parser.parse_args()
+    if args.procesos is not None and args.procesos < 1:
+        parser.error("--procesos debe ser al menos 1")
+    crearMasImagenes(args.transformacion, procesos=args.procesos)

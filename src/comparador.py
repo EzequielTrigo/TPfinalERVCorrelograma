@@ -51,3 +51,25 @@ def query(
     else:
         raise ValueError(f"Descriptor desconocido: {descriptor!r}")
     return comparador(feature, base, top_k=top_k)
+
+
+def r_measure(ranks):
+    """Devuelve la suma sobre todas las queries, el rango de la rta correcta."""
+    assert len(ranks) != 0, "ranks tiene que ser > 0"
+    return np.sum(ranks)
+
+
+def avg_r_measure(ranks):
+    """r-measure dividido por el número de queries q"""
+    assert len(ranks) != 0, "ranks tiene que ser > 0"
+    return r_measure(ranks) / len(ranks)
+
+
+def p1_measure(ranks):
+    assert len(ranks) != 0, "ranks tiene que ser > 0"
+    return np.sum(1 / ranks)
+
+
+def avg_p1_measure(ranks):
+    assert len(ranks) != 0, "ranks tiene que ser > 0"
+    return p1_measure(ranks) / len(ranks)

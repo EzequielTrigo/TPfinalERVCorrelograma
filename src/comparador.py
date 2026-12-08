@@ -1,8 +1,11 @@
+from functools import partial
+
 import numpy as np
 
 from .descriptores import (
     calcular_autocorrelograma,
     calcular_correlograma,
+    calcular_dinov2,
     calcular_histograma,
 )
 from .vecindad import DISTANCIAS_PREDETERMINADAS
@@ -10,6 +13,11 @@ from .vecindad import DISTANCIAS_PREDETERMINADAS
 
 def d1(f1, f2):
     return np.sum(np.abs(f1 - f2) / (1.0 + f1 + f2), axis=1)
+
+
+def distancia_coseno(f1, f2):
+    # Ya están normalizados
+    return np.clip(1 - f2 @ f1, 0.0, 2.0)
 
 
 def comparador(featureImagen, featureBase, nombresImagenes=None, top_k=10, f_comp=d1):
@@ -43,15 +51,20 @@ def query(
     top_k=10,
 ):
     """Busca los descriptores más cercanos al de la imagen, por distancia."""
-    if descriptor == "autocorrelograma":
-        feature = calcular_autocorrelograma(imagen, distancias)
-    elif descriptor == "correlograma":
-        feature = calcular_correlograma(imagen, distancias)
-    elif descriptor == "histograma":
-        feature = calcular_histograma(imagen)
-    else:
-        raise ValueError(f"Descriptor desconocido: {descriptor!r}")
-    return comparador(feature, base, nombresImagenes=dbNames, top_k=top_k)
+    descriptores = {
+        "autocorrelograma": (
+            partial(calcular_autocorrelograma, distancias=distancias),
+            d1,
+        ),
+        "correlograma": (partial(calcular_correlograma, distancias=distancias), d1),
+        "histograma": (calcular_histograma, d1),
+        "dinov2": (calcular_dinov2, distancia_coseno),
+    }
+    calcular, distancia = descriptores[descriptor]
+
+    return comparador(
+        calcular(imagen), base, nombresImagenes=dbNames, top_k=top_k, f_comp=distancia
+    )
 
 
 def rank(

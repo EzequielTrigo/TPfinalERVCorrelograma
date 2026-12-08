@@ -10,10 +10,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .aumentador_de_imagenes import (
+from .aumentador_de_imagenes import crear_imagenes_aumentadas
+from .datasets import (
     CARPETAS_AUMENTADAS,
-    TRANSFORMACION_PREDETERMINADA,
-    crear_imagenes_aumentadas,
+    DATASET_PREDETERMINADO,
+    DATASETS,
+    RUTA_FEATURE_BASES,
+    archivos_dataset,
+    carpeta_dataset,
+    normalizar_dataset,
 )
 from .descriptores import (
     DIMENSION_DINOV2,
@@ -24,9 +29,6 @@ from .descriptores import (
 )
 from .preparacion_imagen import NUM_COLORES
 from .vecindad import DISTANCIAS_PREDETERMINADAS
-
-RUTA_FEATURE_BASES = Path("bin/featurebases")
-
 
 def _leer_imagen(ruta):
     imagen = cv2.imread(str(ruta))
@@ -91,6 +93,20 @@ def _configurar_descriptores(
 DESCRIPTORES = tuple(_configurar_descriptores())
 
 
+def ruta_base(dataset, descriptor, *, raiz=Path("."), distancias=DISTANCIAS_PREDETERMINADAS):
+    sufijo = _configurar_descriptores(distancias)[descriptor][0]
+    return raiz / RUTA_FEATURE_BASES / normalizar_dataset(dataset) / f"featureBase{sufijo}.npy"
+
+
+def abrir_base(archivo, cantidad, ultima_modificacion, *, mmap_mode="r"):
+    if archivo.stat().st_mtime_ns < ultima_modificacion:
+        raise ValueError(f"Base desactualizada: {archivo}")
+    base = np.load(archivo, mmap_mode=mmap_mode)
+    if base.ndim == 0 or len(base) != cantidad:
+        raise ValueError(f"La cantidad de filas no coincide con el catálogo: {archivo}")
+    return base
+
+
 def _cargar_o_crear_base(
     sufijo,
     calcular_descriptores,
@@ -100,54 +116,71 @@ def _cargar_o_crear_base(
     carpetaBases,
     imagenes,
     ultimaModificacion,
+    mmap_mode,
 ):
     archivo = carpetaBases / f"featureBase{sufijo}.npy"
     formaCompleta = (len(imagenes), *forma)
     try:
-        if archivo.stat().st_mtime_ns >= ultimaModificacion:
-            base = np.load(archivo)
-            if base.shape == formaCompleta:
-                return base
-    except FileNotFoundError:
+        base = abrir_base(archivo, len(imagenes), ultimaModificacion, mmap_mode=mmap_mode)
+        if base.shape == formaCompleta and base.dtype == dtype:
+            return base
+        del base
+    except (FileNotFoundError, ValueError):
         pass
 
-    print(f"Creando {archivo}...")
-    featureBase = np.empty(formaCompleta, dtype=dtype)
+    print(f"Creando {archivo}...", flush=True)
+    # Escribe por filas para que Fashion pueda indexarse sin una matriz de varios GB en RAM.
+    with tempfile.NamedTemporaryFile(dir=carpetaBases, suffix=".npy", delete=False) as temporal:
+        ruta_temporal = temporal.name
+    try:
+        _escribir_base(ruta_temporal, formaCompleta, dtype, calcular_descriptores, imagenes)
+        os.replace(ruta_temporal, archivo)
+    finally:
+        if os.path.exists(ruta_temporal):
+            os.unlink(ruta_temporal)
+    return np.load(archivo, mmap_mode=mmap_mode)
+
+
+def _escribir_base(ruta, forma, dtype, calcular_descriptores, imagenes):
+    featureBase = np.lib.format.open_memmap(ruta, mode="w+", dtype=dtype, shape=forma)
     tiempoInicio = time.monotonic()
     porcentajeAnterior = 0
-    resultados = calcular_descriptores(imagenes)
-    for numero, feature in enumerate(resultados, 1):
-        featureBase[numero - 1] = feature
-
-        avance = numero / len(imagenes)
-        porcentaje = int(avance * 100)
-        if porcentaje > porcentajeAnterior:
-            minutosRestantes = (time.monotonic() - tiempoInicio) * (1 / avance - 1) / 60
-            print(
-                f"{porcentaje}%, cantImagenesAgregadas: {numero}, "
-                f"tiempo estimado restante: {minutosRestantes:.2f} minutos"
-            )
-            porcentajeAnterior = porcentaje
-
-    # Un save más fancy
-    temporal = tempfile.NamedTemporaryFile(
-        dir=carpetaBases, suffix=".npy", delete=False
-    )
     try:
-        with temporal:
-            np.save(temporal, featureBase)
-        os.replace(temporal.name, archivo)
+        for numero, feature in enumerate(calcular_descriptores(imagenes), 1):
+            featureBase[numero - 1] = feature
+
+            avance = numero / len(imagenes)
+            porcentaje = int(avance * 100)
+            if porcentaje > porcentajeAnterior:
+                minutosRestantes = (time.monotonic() - tiempoInicio) * (1 / avance - 1) / 60
+                print(
+                    f"{porcentaje}%, cantImagenesAgregadas: {numero}, "
+                    f"tiempo estimado restante: {minutosRestantes:.2f} minutos",
+                    flush=True,
+                )
+                porcentajeAnterior = porcentaje
+        featureBase.flush()
     finally:
-        if os.path.exists(temporal.name):
-            os.unlink(temporal.name)
-    return featureBase
+        del featureBase
+
+
+def _seleccionar_dataset(dataset, transformacion):
+    if dataset is not None and transformacion is not None:
+        raise ValueError("Elegí dataset o transformación.")
+    if transformacion is not None:
+        transformacion = normalizar_dataset(transformacion)
+        if transformacion not in CARPETAS_AUMENTADAS:
+            raise ValueError(f"Transformación desconocida: {transformacion!r}")
+        return transformacion
+    return DATASET_PREDETERMINADO if dataset is None else normalizar_dataset(dataset)
 
 
 def cargar_bases(
     procesos=None,
     *,
     distancias=None,
-    transformacion=TRANSFORMACION_PREDETERMINADA,
+    dataset=None,
+    transformacion=None,
     descriptor=None,
 ):
     if descriptor is not None and descriptor not in DESCRIPTORES:
@@ -163,14 +196,12 @@ def cargar_bases(
     if procesos < 1:
         raise ValueError("procesos debe ser al menos 1")
 
-    with os.scandir(CARPETAS_AUMENTADAS[transformacion]) as entradas:
-        archivos = [
-            (Path(e.path), e.stat().st_mtime_ns) for e in entradas if e.is_file()
-        ]
-    imagenes = [ruta for ruta, _ in archivos]
-    ultimaModificacion = max((fecha for _, fecha in archivos), default=0)
+    dataset = _seleccionar_dataset(dataset, transformacion)
+    imagenes, ultimaModificacion = archivos_dataset(carpeta_dataset(dataset))
+    if not imagenes:
+        raise ValueError(f"El dataset {dataset} está vacío.")
 
-    carpetaBases = RUTA_FEATURE_BASES / transformacion
+    carpetaBases = RUTA_FEATURE_BASES / dataset
     carpetaBases.mkdir(parents=True, exist_ok=True)
     procesos = min(procesos, max(1, len(imagenes)))
     cargarBase = partial(
@@ -178,6 +209,7 @@ def cargar_bases(
         carpetaBases=carpetaBases,
         imagenes=imagenes,
         ultimaModificacion=ultimaModificacion,
+        mmap_mode="r" if dataset == "fashion" else None,
     )
     seleccion = (
         tuple(nombre for nombre in DESCRIPTORES if nombre != "dinov2")
@@ -202,16 +234,19 @@ def main(
     procesos=None,
     *,
     distancias=None,
-    transformacion=TRANSFORMACION_PREDETERMINADA,
+    dataset=None,
+    transformacion=None,
     descriptor=None,
 ):
-    if not Path(CARPETAS_AUMENTADAS[transformacion]).is_dir():
+    dataset = _seleccionar_dataset(dataset, transformacion)
+    carpeta = carpeta_dataset(dataset)
+    if dataset in CARPETAS_AUMENTADAS and not carpeta.is_dir():
         print("Creando imagenes aumentadas...")
-        crear_imagenes_aumentadas(transformacion, procesos=procesos)
+        crear_imagenes_aumentadas(dataset, procesos=procesos)
     cargar_bases(
         procesos=procesos,
         distancias=distancias,
-        transformacion=transformacion,
+        dataset=dataset,
         descriptor=descriptor,
     )
 
@@ -226,11 +261,18 @@ if __name__ == "__main__":
         metavar="N",
         help="procesos para aumentar imágenes y crear las bases clásicas (por defecto: hasta 4; 1: secuencial)",
     )
-    parser.add_argument(
+    seleccion = parser.add_mutually_exclusive_group()
+    seleccion.add_argument(
+        "--dataset",
+        type=normalizar_dataset,
+        choices=DATASETS,
+        help=f"catálogo para calcular las bases (por defecto: {DATASET_PREDETERMINADO})",
+    )
+    seleccion.add_argument(
         "--transformacion",
+        type=normalizar_dataset,
         choices=CARPETAS_AUMENTADAS,
-        default=TRANSFORMACION_PREDETERMINADA,
-        help="transformación de las imágenes y subcarpeta de bin/featurebases (por defecto: %(default)s)",
+        help="selección equivalente de un catálogo generado por el aumentador",
     )
     parser.add_argument(
         "--descriptor",
@@ -242,6 +284,7 @@ if __name__ == "__main__":
         parser.error("--procesos debe ser al menos 1")
     main(
         procesos=args.procesos,
+        dataset=args.dataset,
         transformacion=args.transformacion,
         descriptor=args.descriptor,
     )

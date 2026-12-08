@@ -9,12 +9,15 @@ import cv2
 import numpy as np
 from skimage import color
 
+from .datasets import (
+    CARPETAS_AUMENTADAS,
+    DATASET_PREDETERMINADO,
+    carpeta_dataset,
+    normalizar_dataset,
+)
+
 carpeta = "./archive/images_compressed/"
-TRANSFORMACION_PREDETERMINADA = "luminosidad"
-CARPETAS_AUMENTADAS = {
-    "hue": "./imagenesAumentadas/",
-    "luminosidad": "./imagenesAumentadasLuminosidad/",
-}
+TRANSFORMACION_PREDETERMINADA = DATASET_PREDETERMINADO
 
 ESCALA_IMAGEN = 0.5
 PALETAS_RGB = (
@@ -56,13 +59,13 @@ def mascara_prenda(imagen):
     return (mascara == cv2.GC_FGD) | (mascara == cv2.GC_PR_FGD)
 
 
-def variantes_luminosidad(imagen):
+def variantes_paletas(imagen):
     mascara = mascara_prenda(imagen)
-    luminosidad = cv2.cvtColor(imagen, cv2.COLOR_BGR2GRAY)
+    intensidad = cv2.cvtColor(imagen, cv2.COLOR_BGR2GRAY)
     for oscuro, claro in PALETAS_RGB:
         mapaBGR = np.rint(np.linspace(oscuro[::-1], claro[::-1], 256))
         recoloreada = imagen.copy()
-        recoloreada[mascara] = mapaBGR[luminosidad[mascara]].astype(np.uint8)
+        recoloreada[mascara] = mapaBGR[intensidad[mascara]].astype(np.uint8)
         yield recoloreada
 
 
@@ -77,6 +80,10 @@ def variantes_hue(imagen):
 
 
 def aumentar_imagen(ruta, destino, transformacion):
+    generarVariantes = {
+        "hue": variantes_hue,
+        "paletas": variantes_paletas,
+    }[normalizar_dataset(transformacion)]
     im = cv2.imread(str(ruta))
     if im is None:
         raise ValueError(f"No se pudo leer la imagen: {ruta}")
@@ -87,7 +94,6 @@ def aumentar_imagen(ruta, destino, transformacion):
     )
 
     im = cv2.resize(im, tamano, interpolation=cv2.INTER_AREA)
-    generarVariantes = variantes_hue if transformacion == "hue" else variantes_luminosidad
     # Hace que GrabCut sea reproducible con cualquier reparto entre procesos.
     cv2.setRNGSeed(0)
     for version, variante in enumerate((im, *generarVariantes(im))):
@@ -115,9 +121,12 @@ def crear_imagenes_aumentadas(transformacion=TRANSFORMACION_PREDETERMINADA, *, p
     if procesos < 1:
         raise ValueError("procesos debe ser al menos 1")
 
-    destino = Path(CARPETAS_AUMENTADAS[transformacion])
+    transformacion = normalizar_dataset(transformacion)
+    if transformacion not in CARPETAS_AUMENTADAS:
+        raise ValueError(f"Transformación desconocida: {transformacion!r}")
+    destino = carpeta_dataset(transformacion)
     imagenes = sorted(ruta for ruta in Path(carpeta).iterdir() if ruta.is_file())
-    destino.mkdir(exist_ok=True)
+    destino.mkdir(parents=True, exist_ok=True)
     procesos = min(procesos, len(imagenes))
     # Mantiene el orden de escritura si dos entradas comparten nombre de salida.
     if len({ruta.stem.casefold() for ruta in imagenes}) < len(imagenes):
@@ -143,13 +152,14 @@ def eliminar_imagenes_vacias():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Genera variantes de color de las imágenes.",
-        epilog="Salidas: hue en imagenesAumentadas/, luminosidad en imagenesAumentadasLuminosidad/.",
+        epilog="Salidas en Datasets/PrendasHue y Datasets/PrendasPaletas.",
     )
     parser.add_argument(
         "--transformacion",
+        type=normalizar_dataset,
         choices=CARPETAS_AUMENTADAS,
         default=TRANSFORMACION_PREDETERMINADA,
-        help="hue rota el tono, luminosidad aplica paletas azul y bordó (por defecto: %(default)s)",
+        help="hue rota el tono, paletas aplica colores azul y bordó (por defecto: %(default)s)",
     )
     parser.add_argument(
         "--procesos",

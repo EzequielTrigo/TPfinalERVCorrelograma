@@ -9,14 +9,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .aumentador_de_imagenes import CARPETAS_AUMENTADAS, TRANSFORMACION_PREDETERMINADA
-from .comparador import comparador
+from .comparador import comparador, query
+from .datasets import DATASETS, DATASET_PREDETERMINADO, archivos_dataset, carpeta_dataset
 from .descriptores import (
     calcular_autocorrelograma,
     calcular_correlograma,
     calcular_histograma,
 )
-from .main import cargar_bases
+from .main import abrir_base, cargar_bases, ruta_base
 
 
 class PruebasDeBusqueda(unittest.TestCase):
@@ -35,8 +35,8 @@ class PruebasDeBusqueda(unittest.TestCase):
         }
 
         with tempfile.TemporaryDirectory() as temporal, chdir(temporal):
-            carpeta = Path(CARPETAS_AUMENTADAS[TRANSFORMACION_PREDETERMINADA])
-            carpeta.mkdir()
+            carpeta = DATASETS[DATASET_PREDETERMINADO]
+            carpeta.mkdir(parents=True)
             for nombre, color in colores.items():
                 imagen = np.empty((48, 48, 3), dtype=np.uint8)
                 imagen[:] = color
@@ -85,6 +85,47 @@ class PruebasDeRanking(unittest.TestCase):
     def test_base_vacia_devuelve_cero_resultados(self):
         resultados = comparador(np.zeros(64), np.empty((0, 64), dtype=np.uint32), [])
         self.assertEqual(resultados, [])
+
+
+class PruebasDeDatasets(unittest.TestCase):
+    def test_fashion_se_indexa_y_consulta_por_separado(self):
+        with tempfile.TemporaryDirectory() as temporal, chdir(temporal):
+            carpeta = Path("Datasets/Fashion/myntradataset/images")
+            carpeta.mkdir(parents=True)
+            for nombre, color in (("b.jpg", (0, 0, 255)), ("a.jpg", (0, 255, 0))):
+                imagen = np.full((48, 48, 3), color, dtype=np.uint8)
+                self.assertTrue(cv2.imwrite(str(carpeta / nombre), imagen))
+            (carpeta / "metadata.csv").touch()
+
+            with redirect_stdout(io.StringIO()):
+                cargar_bases(procesos=1, dataset="Fashion", descriptor="histograma")
+            rutas, fecha = archivos_dataset(carpeta_dataset("fashion"))
+            matriz = abrir_base(ruta_base("fashion", "histograma"), len(rutas), fecha)
+            imagen = cv2.imread(str(carpeta / "b.jpg"))
+            nombres = [ruta.name for ruta in rutas]
+            resultados = query(imagen, matriz, "histograma", dbNames=nombres)
+            del matriz
+            self.assertEqual(resultados[0], ("b.jpg", 0.0))
+
+    def test_migracion_reutiliza_la_base_de_paletas(self):
+        with tempfile.TemporaryDirectory() as temporal, chdir(temporal):
+            legado = Path("imagenesAumentadasLuminosidad")
+            legado.mkdir()
+            (legado / "prenda.jpg").touch()
+            cache = Path("bin/featurebases/luminosidad")
+            cache.mkdir(parents=True)
+            matriz = np.ones((1, 64), dtype=np.uint32)
+            np.save(cache / "featureBaseHistograma.npy", matriz)
+
+            with redirect_stdout(io.StringIO()):
+                for _ in range(2):
+                    (base,) = cargar_bases(
+                        procesos=1, transformacion="luminosidad", descriptor="histograma"
+                    )
+                    np.testing.assert_array_equal(base, matriz)
+            self.assertTrue((DATASETS["paletas"] / "prenda.jpg").is_file())
+            self.assertFalse(legado.exists())
+            self.assertFalse(cache.exists())
 
 
 if __name__ == "__main__":

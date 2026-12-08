@@ -5,3 +5,4 @@ nbconvert==7.16.6
 IPython==9.7.0
 ipykernel==7.1.0
 torch>=2.10
+transformers

@@ -1,6 +1,6 @@
 import numpy as np
 
-DISTANCIAS_PREDETERMINADAS = (1, 10, 20, 40)
+DISTANCIAS_PREDETERMINADAS = (1, 4, 6, 8)
 
 
 def pares_vecinos(idx, alto, ancho, distancia, *, centros=None):

@@ -15,6 +15,7 @@ from .datasets import (
     carpeta_dataset,
     normalizar_dataset,
 )
+from .imagenes import leer_imagen
 
 carpeta = "./archive/images_compressed/"
 TRANSFORMACION_PREDETERMINADA = DATASET_PREDETERMINADO
@@ -84,9 +85,7 @@ def aumentar_imagen(ruta, destino, transformacion):
         "hue": variantes_hue,
         "paletas": variantes_paletas,
     }[normalizar_dataset(transformacion)]
-    im = cv2.imread(str(ruta))
-    if im is None:
-        raise ValueError(f"No se pudo leer la imagen: {ruta}")
+    im = leer_imagen(ruta)
     alto, ancho = im.shape[:2]
     tamano = (
         max(1, round(ancho * ESCALA_IMAGEN)),
@@ -143,8 +142,9 @@ def crear_imagenes_aumentadas(transformacion=TRANSFORMACION_PREDETERMINADA, *, p
 
 def eliminar_imagenes_vacias():
     for imagen in os.listdir(carpeta):
-        im = cv2.imread(carpeta + imagen)
-        if im is None:
+        try:
+            leer_imagen(carpeta + imagen)
+        except ValueError:
             print("Elimino: " + imagen)
             os.remove(carpeta + imagen)
 

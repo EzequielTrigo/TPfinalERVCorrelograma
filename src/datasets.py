@@ -14,7 +14,8 @@ CARPETAS_LEGACY = {
     "hue": Path("imagenesAumentadas"),
     "paletas": Path("imagenesAumentadasLuminosidad"),
 }
-EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
+EXTENSIONES_HEIF = {".heic", ".heif"}
+EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"} | EXTENSIONES_HEIF
 
 
 def normalizar_dataset(nombre):
@@ -67,17 +68,25 @@ def carpeta_dataset(dataset, raiz=Path(".")):
     return carpeta
 
 
-def archivos_dataset(carpeta):
+def inventario_dataset(carpeta):
     if not carpeta.is_dir():
         raise FileNotFoundError(f"No se encontró el dataset en {carpeta}.")
     # Las bases existentes asignan sus filas según el orden del directorio.
     ultima_modificacion = carpeta.stat().st_mtime_ns
     imagenes = []
+    registros = []
     with os.scandir(carpeta) as entradas:
         for entrada in entradas:
             if Path(entrada.name).suffix.casefold() in EXTENSIONES_IMAGEN and entrada.is_file():
+                estado = entrada.stat()
                 imagenes.append(Path(entrada.path))
-                ultima_modificacion = max(ultima_modificacion, entrada.stat().st_mtime_ns)
+                registros.append((entrada.name, estado.st_size, estado.st_mtime_ns))
+                ultima_modificacion = max(ultima_modificacion, estado.st_mtime_ns)
+    return imagenes, registros, ultima_modificacion
+
+
+def archivos_dataset(carpeta):
+    imagenes, _, ultima_modificacion = inventario_dataset(carpeta)
     return imagenes, ultima_modificacion
 
 

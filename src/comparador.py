@@ -20,9 +20,9 @@ def distancia_coseno(f1, f2):
     return np.clip(1 - f2 @ f1, 0.0, 2.0)
 
 
-def comparador(featureImagen, featureBase, nombresImagenes=None, top_k=10, f_comp=d1):
+def calcular_distancias(featureImagen, featureBase, f_comp=d1):
     if len(featureBase) == 0:
-        return []
+        return np.empty(0)
 
     vec_imagen = featureImagen.ravel().astype(np.float32, copy=False)
     vec_de_base = featureBase.reshape(len(featureBase), -1)
@@ -31,6 +31,10 @@ def comparador(featureImagen, featureBase, nombresImagenes=None, top_k=10, f_com
     for i in range(0, len(vec_de_base), 1000):
         bloque = vec_de_base[i : i + 1000].astype(np.float32, copy=False)
         vec_distancias[i : i + 1000] = f_comp(vec_imagen, bloque)
+    return vec_distancias
+
+
+def ordenar_resultados(vec_distancias, nombresImagenes=None, top_k=10):
     indices = np.argsort(vec_distancias)[:top_k]
     return [
         (
@@ -39,6 +43,24 @@ def comparador(featureImagen, featureBase, nombresImagenes=None, top_k=10, f_com
         )
         for i in indices
     ]
+
+
+def comparador(featureImagen, featureBase, nombresImagenes=None, top_k=10, f_comp=d1):
+    distancias = calcular_distancias(featureImagen, featureBase, f_comp)
+    return ordenar_resultados(distancias, nombresImagenes, top_k)
+
+
+def operaciones_descriptor(descriptor, distancias=DISTANCIAS_PREDETERMINADAS):
+    descriptores = {
+        "autocorrelograma": (
+            partial(calcular_autocorrelograma, distancias=distancias),
+            d1,
+        ),
+        "correlograma": (partial(calcular_correlograma, distancias=distancias), d1),
+        "histograma": (calcular_histograma, d1),
+        "dinov2": (calcular_dinov2, distancia_coseno),
+    }
+    return descriptores[descriptor]
 
 
 def query(
@@ -51,17 +73,7 @@ def query(
     top_k=10,
 ):
     """Busca los descriptores más cercanos al de la imagen, por distancia."""
-    descriptores = {
-        "autocorrelograma": (
-            partial(calcular_autocorrelograma, distancias=distancias),
-            d1,
-        ),
-        "correlograma": (partial(calcular_correlograma, distancias=distancias), d1),
-        "histograma": (calcular_histograma, d1),
-        "dinov2": (calcular_dinov2, distancia_coseno),
-    }
-    calcular, distancia = descriptores[descriptor]
-
+    calcular, distancia = operaciones_descriptor(descriptor, distancias)
     return comparador(
         calcular(imagen), base, nombresImagenes=dbNames, top_k=top_k, f_comp=distancia
     )

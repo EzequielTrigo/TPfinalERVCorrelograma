@@ -24,7 +24,7 @@ Para usar Fashion, descargá [Fashion Product Images (Small)](https://www.kaggle
 python -m src.main --dataset fashion --descriptor histograma
 ```
 
-Para calcular los tres descriptores clásicos, omití `--descriptor`. En `src/consulta_imagenes.ipynb`, elegí `dataset = "fashion"`, `"hue"` o `"paletas"` y volvé a ejecutar la celda de configuración. La búsqueda y la evaluación por lotes usan las bases calculadas para ese catálogo.
+En `src/consulta_imagenes.ipynb`, elegí `dataset = "fashion"`, `"hue"` o `"paletas"` y volvé a ejecutar la celda de configuración. La búsqueda y la evaluación por lotes usan las bases calculadas para ese catálogo.
 
 
 ## Búsqueda con DINOv2

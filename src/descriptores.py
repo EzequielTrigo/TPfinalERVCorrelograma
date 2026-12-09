@@ -7,10 +7,6 @@ import numpy as np
 from .preparacion_imagen import NUM_COLORES, preparar_imagen
 from .vecindad import DISTANCIAS_PREDETERMINADAS, pares_vecinos
 
-import torch
-from transformers import AutoImageProcessor, AutoModel
-from PIL import Image
-
 
 def calcular_correlograma(imagen, distancias=DISTANCIAS_PREDETERMINADAS):
     """Calcula el correlograma de una imagen BGR."""
@@ -69,6 +65,9 @@ _CACHE_MODELO = Path(__file__).resolve().parents[1] / "bin/modelos/huggingface"
 
 @lru_cache(maxsize=1)
 def _cargar_modelo():
+    import torch
+    from transformers import AutoImageProcessor, AutoModel
+
 
     opciones = {"revision": _REVISION, "cache_dir": _CACHE_MODELO}
     procesador = AutoImageProcessor.from_pretrained(_MODELO, use_fast=False, **opciones)
@@ -78,6 +77,9 @@ def _cargar_modelo():
 
 
 def calcular_dinov2_lote(imagenes):
+    import torch
+    from PIL import Image
+
     procesador, modelo = _cargar_modelo()
 
     # El procesador de Transformers anhela RGB.

@@ -5,6 +5,7 @@ import unittest
 from contextlib import chdir, redirect_stdout
 from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -12,6 +13,7 @@ import numpy as np
 from .comparador import comparador, query
 from .datasets import DATASETS, DATASET_PREDETERMINADO, archivos_dataset, carpeta_dataset
 from .descriptores import (
+    DIMENSION_DINOV2,
     calcular_autocorrelograma,
     calcular_correlograma,
     calcular_histograma,
@@ -45,9 +47,24 @@ class PruebasDeBusqueda(unittest.TestCase):
 
             cls.nombres = os.listdir(carpeta)
             cls.consulta = cv2.imread(str(carpeta / "rojo.png"))
-            with redirect_stdout(io.StringIO()):
+            cls.vectores_dinov2 = np.ones((len(colores), DIMENSION_DINOV2), dtype=np.float32)
+            salida = io.StringIO()
+            with (
+                redirect_stdout(salida),
+                patch("src.main.calcular_dinov2_lote", return_value=cls.vectores_dinov2) as dinov2,
+            ):
                 cargar_bases(procesos=1, distancias=distancias)
                 cls.bases = cargar_bases(procesos=1, distancias=distancias)
+            cls.llamadas_dinov2 = dinov2.call_count
+            cls.salida = salida.getvalue()
+
+    def test_dinov2_se_calcula_por_defecto_y_se_reutiliza(self):
+        self.assertEqual(len(self.bases), 4)
+        self.assertEqual(self.llamadas_dinov2, 1)
+        np.testing.assert_array_equal(self.bases[3], self.vectores_dinov2)
+        self.assertIn("DINOv2 · Guardando | 100.0% | 3/3 imágenes", self.salida)
+        self.assertIn("DINOv2 · En caché | 100.0% | 3/3 imágenes", self.salida)
+        self.assertIn("Restante 00:00:00", self.salida)
 
     def test_consulta_exacta_en_las_tres_bases(self):
         for calcular, base in zip(self.extractores, self.bases):

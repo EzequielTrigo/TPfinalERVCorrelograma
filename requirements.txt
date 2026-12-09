@@ -6,3 +6,4 @@ IPython==9.7.0
 ipykernel==7.1.0
 torch>=2.10
 transformers
+rich>=14.1

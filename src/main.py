@@ -1,10 +1,10 @@
 import argparse
 import os
 import tempfile
-import time
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from itertools import batched
+from multiprocessing import get_context
 from pathlib import Path
 
 import cv2
@@ -28,7 +28,9 @@ from .descriptores import (
     calcular_histograma,
 )
 from .preparacion_imagen import NUM_COLORES
+from .progreso_bases import ProgresoBases
 from .vecindad import DISTANCIAS_PREDETERMINADAS
+
 
 def _leer_imagen(ruta):
     imagen = cv2.imread(str(ruta))
@@ -108,6 +110,7 @@ def abrir_base(archivo, cantidad, ultima_modificacion, *, mmap_mode="r"):
 
 
 def _cargar_o_crear_base(
+    nombre,
     sufijo,
     calcular_descriptores,
     forma,
@@ -117,48 +120,44 @@ def _cargar_o_crear_base(
     imagenes,
     ultimaModificacion,
     mmap_mode,
+    progreso,
 ):
+    progreso.verificar(nombre)
     archivo = carpetaBases / f"featureBase{sufijo}.npy"
     formaCompleta = (len(imagenes), *forma)
     try:
         base = abrir_base(archivo, len(imagenes), ultimaModificacion, mmap_mode=mmap_mode)
         if base.shape == formaCompleta and base.dtype == dtype:
+            progreso.lista(nombre, cache=True)
             return base
         del base
     except (FileNotFoundError, ValueError):
         pass
 
-    print(f"Creando {archivo}...", flush=True)
+    progreso.calcular(nombre)
     # Escribe por filas para que Fashion pueda indexarse sin una matriz de varios GB en RAM.
     with tempfile.NamedTemporaryFile(dir=carpetaBases, suffix=".npy", delete=False) as temporal:
         ruta_temporal = temporal.name
     try:
-        _escribir_base(ruta_temporal, formaCompleta, dtype, calcular_descriptores, imagenes)
+        _escribir_base(
+            ruta_temporal, formaCompleta, dtype, calcular_descriptores, imagenes, nombre, progreso
+        )
         os.replace(ruta_temporal, archivo)
     finally:
         if os.path.exists(ruta_temporal):
             os.unlink(ruta_temporal)
-    return np.load(archivo, mmap_mode=mmap_mode)
+    base = np.load(archivo, mmap_mode=mmap_mode)
+    progreso.lista(nombre)
+    return base
 
 
-def _escribir_base(ruta, forma, dtype, calcular_descriptores, imagenes):
+def _escribir_base(ruta, forma, dtype, calcular_descriptores, imagenes, nombre, progreso):
     featureBase = np.lib.format.open_memmap(ruta, mode="w+", dtype=dtype, shape=forma)
-    tiempoInicio = time.monotonic()
-    porcentajeAnterior = 0
     try:
         for numero, feature in enumerate(calcular_descriptores(imagenes), 1):
             featureBase[numero - 1] = feature
-
-            avance = numero / len(imagenes)
-            porcentaje = int(avance * 100)
-            if porcentaje > porcentajeAnterior:
-                minutosRestantes = (time.monotonic() - tiempoInicio) * (1 / avance - 1) / 60
-                print(
-                    f"{porcentaje}%, cantImagenesAgregadas: {numero}, "
-                    f"tiempo estimado restante: {minutosRestantes:.2f} minutos",
-                    flush=True,
-                )
-                porcentajeAnterior = porcentaje
+            progreso.avanzar(nombre, numero)
+        progreso.guardar(nombre)
         featureBase.flush()
     finally:
         del featureBase
@@ -211,23 +210,29 @@ def cargar_bases(
         ultimaModificacion=ultimaModificacion,
         mmap_mode="r" if dataset == "fashion" else None,
     )
-    seleccion = (
-        tuple(nombre for nombre in DESCRIPTORES if nombre != "dinov2")
-        if descriptor is None
-        else (descriptor,)
-    )
+    seleccion = DESCRIPTORES if descriptor is None else (descriptor,)
+    clasicos = tuple(nombre for nombre in seleccion if nombre != "dinov2")
 
-    def cargar_seleccion(executor=None):
-        registro = _configurar_descriptores(
-            distancias, executor=executor, procesos=procesos
-        )
-        return tuple(cargarBase(*registro[nombre]) for nombre in seleccion)
+    with ProgresoBases(dataset, seleccion, len(imagenes)) as progreso:
+        def cargar_seleccion(nombres, executor=None):
+            registro = _configurar_descriptores(
+                distancias, executor=executor, procesos=procesos
+            )
+            return tuple(
+                cargarBase(nombre, *registro[nombre], progreso=progreso) for nombre in nombres
+            )
 
-    if procesos == 1 or descriptor == "dinov2":
-        return cargar_seleccion()
-
-    with ProcessPoolExecutor(max_workers=procesos) as executor:
-        return cargar_seleccion(executor)
+        if procesos > 1 and clasicos:
+            # El panel se refresca en un hilo. Spawn evita heredar sus locks en los workers.
+            with ProcessPoolExecutor(
+                max_workers=procesos, mp_context=get_context("spawn")
+            ) as executor:
+                bases = cargar_seleccion(clasicos, executor)
+        else:
+            bases = cargar_seleccion(clasicos)
+        if "dinov2" in seleccion:
+            bases += cargar_seleccion(("dinov2",))
+        return bases
 
 
 def main(
@@ -277,7 +282,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--descriptor",
         choices=DESCRIPTORES,
-        help="genera solo el descriptor elegido; por defecto genera los tres clásicos",
+        help="genera solo el descriptor elegido; por defecto genera los cuatro, incluido DINOv2",
     )
     args = parser.parse_args()
     if args.procesos is not None and args.procesos < 1:

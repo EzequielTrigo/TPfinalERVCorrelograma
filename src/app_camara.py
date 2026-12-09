@@ -7,7 +7,7 @@ from queue import Empty, Queue
 from sys import platform
 from threading import Event, Thread
 from time import perf_counter
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
 
 import cv2
 from cv2_enumerate_cameras import enumerate_cameras, supported_backends
@@ -15,7 +15,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from .calcular_bases import DESCRIPTORES, abrir_base, ruta_base
 from .comparador import query
-from .datasets import DATASETS, carpeta_dataset, inventario_dataset
+from .datasets import DATASETS, EXTENSIONES_IMAGEN, carpeta_dataset, inventario_dataset
 from .imagenes import leer_imagen
 
 
@@ -31,6 +31,7 @@ def tema_oscuro(ventana):
     estilo.theme_use("clam")
     estilo.configure(".", background=fondo, foreground=texto)
     estilo.configure("Vista.TLabel", background="#10141b", foreground="#bdc9d8")
+    estilo.configure("Correcta.TLabel", foreground=acento)
     estilo.configure("TCombobox", fieldbackground=panel, arrowcolor=texto, bordercolor=borde)
     estilo.map(
         "TCombobox", fieldbackground=[("readonly", panel)],
@@ -154,6 +155,8 @@ class AppCamara:
         self.cantidad_visible = 0
         self.foto_capturada = None
         self.consulta_foto_pendiente = False
+        self.ranking_foto = None
+        self.respuesta_esperada = None
 
         self.camara = tk.StringVar()
         self.dataset = tk.StringVar(value="Fashion")
@@ -190,7 +193,7 @@ class AppCamara:
         controles.pack(fill="x")
         opciones = (
             ("Modo", self.modo, ("En vivo", "Foto"), self.cambiar_modo),
-            ("Catálogo", self.dataset, [nombre.capitalize() for nombre in DATASETS], self.invalidar_busqueda),
+            ("Catálogo", self.dataset, [nombre.capitalize() for nombre in DATASETS], self.cambiar_catalogo),
             ("Descriptor", self.descriptor, [
                 "DINOv2" if nombre == "dinov2" else nombre.capitalize() for nombre in DESCRIPTORES
             ], self.invalidar_busqueda),
@@ -212,16 +215,23 @@ class AppCamara:
         )
         self.slider_resultados.grid(row=1, column=len(opciones), sticky="w")
 
-        vistas = ttk.Frame(contenido, padding=(0, 16, 0, 0))
-        vistas.pack(fill="both", expand=True)
-        vistas.columnconfigure(0, weight=3, uniform="vistas")
-        vistas.columnconfigure(1, weight=2, uniform="vistas")
-        vistas.rowconfigure(1, weight=1)
-        ttk.Label(vistas, text="Cámara").grid(row=0, column=0, sticky="w")
-        ttk.Label(vistas, text="Prendas más similares").grid(row=0, column=1, sticky="w")
-        self.vista_camara = ttk.Label(vistas, style="Vista.TLabel", anchor="center", text="Cámara detenida")
+        self.vistas = ttk.Frame(contenido, padding=(0, 16, 0, 0))
+        self.vistas.pack(fill="both", expand=True)
+        self.vistas.columnconfigure(0, weight=3, uniform="vistas")
+        self.vistas.columnconfigure(1, weight=2, uniform="vistas")
+        self.vistas.rowconfigure(1, weight=1)
+        ttk.Label(self.vistas, text="Cámara").grid(row=0, column=0, sticky="w")
+        encabezado_resultados = ttk.Frame(self.vistas)
+        encabezado_resultados.grid(row=0, column=1, sticky="ew", pady=(0, 4))
+        ttk.Label(encabezado_resultados, text="Prendas más similares").pack(side="left")
+        self.boton_elegir = ttk.Button(
+            encabezado_resultados, text="Elegir del catálogo…", command=self.elegir_respuesta,
+            state="disabled",
+        )
+        self.boton_elegir.pack(side="right", padx=(4, 0))
+        self.vista_camara = ttk.Label(self.vistas, style="Vista.TLabel", anchor="center", text="Cámara detenida")
         self.vista_camara.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
-        self.galeria = ttk.Frame(vistas)
+        self.galeria = ttk.Frame(self.vistas)
         self.galeria.grid(row=1, column=1, sticky="nsew")
         self.galeria.grid_propagate(False)
         self.vista_vacia = ttk.Label(
@@ -229,7 +239,7 @@ class AppCamara:
         )
         self.vista_vacia.place(relwidth=1, relheight=1)
         self.tarjetas = []
-        for _ in range(MAX_RESULTADOS):
+        for indice in range(MAX_RESULTADOS):
             tarjeta = ttk.Frame(self.galeria)
             tarjeta.columnconfigure(0, weight=1)
             tarjeta.rowconfigure(0, weight=1)
@@ -237,13 +247,29 @@ class AppCamara:
             foto.grid(row=0, column=0, sticky="nsew")
             leyenda = ttk.Label(tarjeta, anchor="center", width=1)
             leyenda.grid(row=1, column=0, sticky="ew")
+            for widget in (foto, leyenda):
+                widget.bind("<Button-1>", lambda _evento, i=indice: self.marcar_resultado(i))
             self.tarjetas.append((tarjeta, foto, leyenda))
         self.galeria.bind("<Configure>", self.mostrar_resultados)
-        self.top_k.trace_add("write", self.cambiar_top_k)
-        self.estado_camara = ttk.Label(vistas, wraplength=400)
-        self.estado_busqueda = ttk.Label(vistas, wraplength=320, justify="left")
+        self.estado_camara = ttk.Label(self.vistas, wraplength=400)
+        self.estado_busqueda = ttk.Label(self.vistas, wraplength=320, justify="left")
         self.estado_camara.grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.estado_busqueda.grid(row=2, column=1, sticky="w", pady=(8, 0))
+
+        self.evaluacion = ttk.Frame(contenido)
+        self.evaluacion.columnconfigure(1, weight=1)
+        miniatura = ttk.Frame(self.evaluacion, width=64, height=64)
+        miniatura.grid(row=0, column=0, rowspan=2, padx=(0, 10))
+        miniatura.pack_propagate(False)
+        self.vista_esperada = ttk.Label(miniatura, style="Vista.TLabel", anchor="center")
+        self.vista_esperada.pack(fill="both", expand=True)
+        self.titulo_evaluacion = ttk.Label(self.evaluacion, text="Respuesta correcta", style="Correcta.TLabel", width=1)
+        self.titulo_evaluacion.grid(row=0, column=1, sticky="sew")
+        self.estado_evaluacion = ttk.Label(self.evaluacion, wraplength=390, justify="left")
+        self.estado_evaluacion.grid(row=1, column=1, sticky="nw")
+        self.boton_quitar = ttk.Button(self.evaluacion, text="Quitar", command=lambda: self.marcar_respuesta(None))
+        self.boton_quitar.grid(row=0, column=2, rowspan=2, padx=(8, 0))
+        self.top_k.trace_add("write", self.cambiar_top_k)
 
         ventana.protocol("WM_DELETE_WINDOW", self.cerrar)
         Thread(target=self.capturar, daemon=True).start()
@@ -340,12 +366,18 @@ class AppCamara:
                     seleccion_actual = seleccion
 
                 inicio = perf_counter()
-                coincidencias = query(imagen, base, descriptor=descriptor, top_k=top_k)
+                coincidencias = query(imagen, base, descriptor=descriptor, dbNames=rutas, top_k=top_k)
                 milisegundos = (perf_counter() - inicio) * 1000
+                ranking = None
+                if top_k is None:
+                    ranking = {
+                        ruta: (puesto, distancia)
+                        for puesto, (ruta, distancia) in enumerate(coincidencias, 1)
+                    }
                 resultado = ([
-                    (rutas[indice], distancia, leer_miniatura(rutas[indice]))
-                    for indice, distancia in coincidencias
-                ], milisegundos)
+                    (ruta, distancia, leer_miniatura(ruta))
+                    for ruta, distancia in coincidencias[:MAX_RESULTADOS]
+                ], milisegundos, ranking)
             except FileNotFoundError:
                 motivo = f"Falta el catálogo o la base de {dataset} / {descriptor}."
             except Exception as error:
@@ -375,6 +407,7 @@ class AppCamara:
 
     def reiniciar_foto(self):
         self.foto_capturada = None
+        self.respuesta_esperada = None
         self.boton_foto.configure(text="Sacar foto", state="disabled")
 
     def cambiar_modo(self, _evento):
@@ -401,15 +434,101 @@ class AppCamara:
         self.proxima_consulta = 0
         self.consulta_foto_pendiente = self.foto_capturada is not None
         self.ultimos_resultados = ()
+        self.ranking_foto = None
+        mensaje = "Esperando una consulta"
+        if self.modo.get() == "Foto" and self.foto_capturada is None:
+            mensaje = "Sacá una foto para elegir la respuesta correcta"
+        self.vista_vacia.configure(text=mensaje, wraplength=240)
         self.mostrar_resultados()
+        self.mostrar_evaluacion()
         self.estado_busqueda.configure(text="")
+
+    def cambiar_catalogo(self, _evento):
+        self.respuesta_esperada = None
+        self.invalidar_busqueda()
 
     def cambiar_top_k(self, *_):
         self.proxima_consulta = 0
         self.mostrar_resultados()
+        self.mostrar_evaluacion()
 
     def cambiar_frecuencia(self, _evento):
         self.proxima_consulta = 0
+
+    def marcar_resultado(self, indice):
+        if self.ranking_foto and indice < min(self.top_k.get(), len(self.ultimos_resultados)):
+            self.marcar_respuesta(self.ultimos_resultados[indice][0])
+
+    def elegir_respuesta(self):
+        ranking = self.ranking_foto
+        if not ranking:
+            return
+        primera = self.ultimos_resultados[0][0]
+        nombre = filedialog.askopenfilename(
+            parent=self.ventana, title="Elegir la prenda correcta del catálogo",
+            initialdir=primera.parent,
+            filetypes=[("Imágenes", tuple(f"*{ext}" for ext in sorted(EXTENSIONES_IMAGEN)))],
+        )
+        if not nombre:
+            return
+        ruta = Path(nombre)
+        if self.ranking_foto is not ranking:
+            messagebox.showwarning(
+                "La consulta cambió", "Volvé a elegir la prenda cuando la consulta esté lista.",
+                parent=self.ventana,
+            )
+        elif ruta in ranking:
+            self.marcar_respuesta(ruta)
+        else:
+            messagebox.showerror(
+                "Prenda fuera del catálogo", "Elegí una imagen del catálogo que estás consultando.",
+                parent=self.ventana,
+            )
+
+    def marcar_respuesta(self, ruta):
+        self.respuesta_esperada = ruta
+        imagen = leer_miniatura(ruta) if ruta is not None else None
+        if imagen is None:
+            self.vista_esperada.configure(image="", text="")
+            self.vista_esperada.foto = None
+        else:
+            self.mostrar_imagen(self.vista_esperada, imagen, (64, 64))
+        self.mostrar_resultados()
+        self.mostrar_evaluacion()
+
+    def mostrar_evaluacion(self):
+        self.boton_elegir.configure(state="normal" if self.ranking_foto else "disabled")
+        if not self.ranking_foto:
+            self.evaluacion.pack_forget()
+            return
+        if not self.evaluacion.winfo_manager():
+            self.evaluacion.pack(before=self.vistas, fill="x", pady=(12, 0))
+
+        ruta = self.respuesta_esperada
+        datos = self.ranking_foto.get(ruta)
+        self.boton_quitar.configure(state="normal" if ruta is not None else "disabled")
+        if datos is None:
+            self.titulo_evaluacion.configure(text="Respuesta correcta")
+            texto = "Marcá un resultado o elegí una imagen del catálogo."
+            if ruta is not None:
+                texto = f"{ruta.name} ya no está en esta base. Elegí otra imagen."
+            self.estado_evaluacion.configure(text=texto)
+            if ruta is None:
+                self.vista_esperada.configure(image="", text="")
+                self.vista_esperada.foto = None
+            return
+
+        puesto, distancia = datos
+        top_k = self.top_k.get()
+        mejor = self.ultimos_resultados[0][1]
+        diferencia = distancia - mejor
+        estado = "Dentro" if puesto <= top_k else "Fuera"
+        orden = f"Puesto {puesto:,} de {len(self.ranking_foto):,} · {estado} del top {top_k}"
+        comparacion = f"Distancia {distancia:.4g} · Primera {mejor:.4g} · Diferencia {diferencia:+.4g}"
+        if puesto > 1 and diferencia == 0:
+            comparacion += " (empate)"
+        self.titulo_evaluacion.configure(text=f"Correcta · {ruta.name}")
+        self.estado_evaluacion.configure(text=f"{orden}\n{comparacion}")
 
     def mostrar_imagen(self, etiqueta, imagen, tamano=None):
         foto = Image.fromarray(cv2.cvtColor(imagen, cv2.COLOR_BGR2RGB))
@@ -457,7 +576,13 @@ class AppCamara:
                 else:
                     self.mostrar_imagen(foto, imagen, tamano)
                 foto.clave = clave
-            leyenda.configure(text=f"#{i + 1} · {distancia:.4g}")
+            correcta = ruta == self.respuesta_esperada
+            cursor = "hand2" if self.ranking_foto else ""
+            foto.configure(cursor=cursor)
+            leyenda.configure(
+                cursor=cursor, style="Correcta.TLabel" if correcta else "TLabel",
+                text=f"#{i + 1} · {distancia:.4g}" + (" · Correcta" if correcta else ""),
+            )
 
     def actualizar_cuadro(self, imagen):
         modo_foto = self.modo.get() == "Foto"
@@ -484,8 +609,8 @@ class AppCamara:
         self.ocupada = True
         self.consulta_foto_pendiente = False
         self.proxima_consulta = ahora + 1 / int(self.frecuencia.get())
-        # Una foto conserva el ranking completo para que el slider solo cambie la vista.
-        top_k = MAX_RESULTADOS if modo_foto else self.top_k.get()
+        # Una foto conserva incluso los puestos que quedan fuera de la galería.
+        top_k = None if modo_foto else self.top_k.get()
         self.consultas.put_nowait((
             self.revision, self.dataset.get().casefold(), self.descriptor.get().casefold(),
             imagen[y:y + lado, x:x + lado].copy(), top_k,
@@ -509,8 +634,9 @@ class AppCamara:
             self.ocupada = False
             if revision == self.revision:
                 if resultado is not None:
-                    self.ultimos_resultados, ms = resultado
+                    self.ultimos_resultados, ms, self.ranking_foto = resultado
                     self.mostrar_resultados()
+                    self.mostrar_evaluacion()
                     nombre = self.ultimos_resultados[0][0].name
                     self.estado_busqueda.configure(text=f"Primera: {nombre}\nConsulta: {ms:.0f} ms")
                 else:

@@ -34,6 +34,10 @@ from .progreso_bases import ProgresoBases
 from .vecindad import DISTANCIAS_PREDETERMINADAS
 
 
+# Los archivos históricos sin sufijo corresponden a estas distancias.
+_DISTANCIAS_BASES_SIN_SUFIJO = (1, 10, 20, 40)
+
+
 def _calcular_desde_archivo(calcularFeature, ruta):
     return calcularFeature(_leer_imagen(ruta))
 
@@ -58,7 +62,7 @@ def _configurar_descriptores(
     distancias=DISTANCIAS_PREDETERMINADAS, *, executor=None, procesos=1
 ):
     sufijoDistancias = ""
-    if distancias != DISTANCIAS_PREDETERMINADAS:
+    if distancias != _DISTANCIAS_BASES_SIN_SUFIJO:
         sufijoDistancias = "_d" + "-".join(str(d) for d in distancias)
 
     por_imagen = partial(_calcular_descriptores, executor=executor, procesos=procesos)

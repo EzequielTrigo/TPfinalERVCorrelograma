@@ -21,12 +21,13 @@ from .descriptores import (
     calcular_histograma,
 )
 from .imagenes import leer_imagen
+from .vecindad import DISTANCIAS_PREDETERMINADAS
 
 
 class PruebasDeBusqueda(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        distancias = (1, 10, 20, 40)
+        distancias = DISTANCIAS_PREDETERMINADAS
         cls.extractores = (
             partial(calcular_correlograma, distancias=distancias),
             partial(calcular_autocorrelograma, distancias=distancias),
@@ -107,6 +108,29 @@ class PruebasDeRanking(unittest.TestCase):
 
 
 class PruebasDeDatasets(unittest.TestCase):
+    def test_distancias_nuevas_no_reutilizan_la_base_anterior(self):
+        distancias_anteriores = (1, 10, 20, 40)
+        with tempfile.TemporaryDirectory() as temporal, chdir(temporal), redirect_stdout(io.StringIO()):
+            carpeta = DATASETS["paletas"]
+            carpeta.mkdir(parents=True)
+            imagen = np.full((48, 48, 3), 128, dtype=np.uint8)
+            self.assertTrue(cv2.imwrite(str(carpeta / "prenda.png"), imagen))
+
+            for descriptor in ("correlograma", "autocorrelograma"):
+                with self.subTest(descriptor=descriptor):
+                    (anterior,) = cargar_bases(
+                        procesos=1, descriptor=descriptor, distancias=distancias_anteriores
+                    )
+                    (actual,) = cargar_bases(procesos=1, descriptor=descriptor)
+                    ruta_anterior = ruta_base("paletas", descriptor, distancias=distancias_anteriores)
+                    ruta_actual = ruta_base("paletas", descriptor)
+
+                    self.assertNotEqual(ruta_actual, ruta_anterior)
+                    self.assertEqual(actual.shape, anterior.shape)
+                    self.assertFalse(np.array_equal(actual, anterior))
+                    np.testing.assert_array_equal(np.load(ruta_anterior), anterior)
+                    self.assertEqual(query(imagen, actual, descriptor, top_k=1), [(0, 0.0)])
+
     def test_cli_calcula_todos_los_datasets_o_solo_el_elegido(self):
         with (
             patch("src.calcular_bases.carpeta_dataset", return_value=Path(".")),

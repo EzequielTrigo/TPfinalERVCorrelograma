@@ -5,11 +5,13 @@ import unittest
 from contextlib import chdir, redirect_stdout
 from functools import partial
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import cv2
 import numpy as np
 
+from .benchmarks import OPERACIONES, ejecutar_benchmark
+from .calcular_bases import abrir_base, cargar_bases, main as cli_calcular_bases, ruta_base
 from .comparador import comparador, query
 from .datasets import DATASETS, DATASET_PREDETERMINADO, archivos_dataset, carpeta_dataset
 from .descriptores import (
@@ -18,7 +20,6 @@ from .descriptores import (
     calcular_correlograma,
     calcular_histograma,
 )
-from .main import abrir_base, cargar_bases, ruta_base
 
 
 class PruebasDeBusqueda(unittest.TestCase):
@@ -51,7 +52,7 @@ class PruebasDeBusqueda(unittest.TestCase):
             salida = io.StringIO()
             with (
                 redirect_stdout(salida),
-                patch("src.main.calcular_dinov2_lote", return_value=cls.vectores_dinov2) as dinov2,
+                patch("src.calcular_bases.calcular_dinov2_lote", return_value=cls.vectores_dinov2) as dinov2,
             ):
                 cargar_bases(procesos=1, distancias=distancias)
                 cls.bases = cargar_bases(procesos=1, distancias=distancias)
@@ -105,6 +106,23 @@ class PruebasDeRanking(unittest.TestCase):
 
 
 class PruebasDeDatasets(unittest.TestCase):
+    def test_cli_calcula_todos_los_datasets_o_solo_el_elegido(self):
+        with (
+            patch("src.calcular_bases.carpeta_dataset", return_value=Path(".")),
+            patch("src.calcular_bases.cargar_bases") as cargar,
+        ):
+            cli_calcular_bases([])
+            self.assertEqual(cargar.call_args_list, [
+                call(procesos=None, distancias=None, dataset=dataset, descriptor=None)
+                for dataset in ("hue", "paletas", "fashion")
+            ])
+
+            cargar.reset_mock()
+            cli_calcular_bases(["--dataset", "Fashion", "--descriptor", "histograma"])
+            cargar.assert_called_once_with(
+                procesos=None, distancias=None, dataset="fashion", descriptor="histograma"
+            )
+
     def test_fashion_se_indexa_y_consulta_por_separado(self):
         with tempfile.TemporaryDirectory() as temporal, chdir(temporal):
             carpeta = Path("Datasets/Fashion/myntradataset/images")
@@ -123,6 +141,18 @@ class PruebasDeDatasets(unittest.TestCase):
             resultados = query(imagen, matriz, "histograma", dbNames=nombres)
             del matriz
             self.assertEqual(resultados[0], ("b.jpg", 0.0))
+
+            reporte = ejecutar_benchmark(
+                datasets=("fashion",), descriptores=("histograma", "correlograma"),
+                imagenes=(carpeta / "b.jpg",), calentamiento=0, top_k=1, avisar=lambda _: None,
+            )
+            (resultado,) = reporte["resultados"]
+            (consulta,) = resultado["consultas"]
+            self.assertEqual(consulta["top"], [{"imagen": "b.jpg", "distancia": 0.0}])
+            self.assertEqual(consulta["puesto_en_top_k"], 1)
+            self.assertEqual(tuple(consulta["ms"]), OPERACIONES)
+            self.assertAlmostEqual(consulta["ms"]["total"], sum(consulta["ms"][op] for op in OPERACIONES[:-1]))
+            self.assertEqual(reporte["omitidos"][0]["descriptor"], "correlograma")
 
     def test_migracion_reutiliza_la_base_de_paletas(self):
         with tempfile.TemporaryDirectory() as temporal, chdir(temporal):

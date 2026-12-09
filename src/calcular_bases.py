@@ -182,6 +182,7 @@ def cargar_bases(
     transformacion=None,
     descriptor=None,
 ):
+    """Devuelve las matrices de un solo catálogo, con Paletas como opción predeterminada."""
     if descriptor is not None and descriptor not in DESCRIPTORES:
         raise ValueError(f"Descriptor desconocido: {descriptor!r}")
     distancias = DISTANCIAS_PREDETERMINADAS if distancias is None else tuple(distancias)
@@ -235,7 +236,7 @@ def cargar_bases(
         return bases
 
 
-def main(
+def calcular_bases(
     procesos=None,
     *,
     distancias=None,
@@ -243,22 +244,27 @@ def main(
     transformacion=None,
     descriptor=None,
 ):
-    dataset = _seleccionar_dataset(dataset, transformacion)
-    carpeta = carpeta_dataset(dataset)
-    if dataset in CARPETAS_AUMENTADAS and not carpeta.is_dir():
-        print("Creando imagenes aumentadas...")
-        crear_imagenes_aumentadas(dataset, procesos=procesos)
-    cargar_bases(
-        procesos=procesos,
-        distancias=distancias,
-        dataset=dataset,
-        descriptor=descriptor,
-    )
+    """Calcula o reutiliza las bases de todos los catálogos, o de uno específico."""
+    if dataset is None and transformacion is None:
+        seleccion = DATASETS
+    else:
+        seleccion = (_seleccionar_dataset(dataset, transformacion),)
+    for nombre in seleccion:
+        carpeta = carpeta_dataset(nombre)
+        if nombre in CARPETAS_AUMENTADAS and not carpeta.is_dir():
+            print(f"Creando imágenes aumentadas para {nombre}...")
+            crear_imagenes_aumentadas(nombre, procesos=procesos)
+        cargar_bases(
+            procesos=procesos,
+            distancias=distancias,
+            dataset=nombre,
+            descriptor=descriptor,
+        )
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Crea o carga las bases de caracteristicas."
+        description="Calcula o reutiliza las bases de características de los datasets."
     )
     parser.add_argument(
         "--procesos",
@@ -266,30 +272,26 @@ if __name__ == "__main__":
         metavar="N",
         help="procesos para aumentar imágenes y crear las bases clásicas (por defecto: hasta 4; 1: secuencial)",
     )
-    seleccion = parser.add_mutually_exclusive_group()
-    seleccion.add_argument(
+    parser.add_argument(
         "--dataset",
         type=normalizar_dataset,
         choices=DATASETS,
-        help=f"catálogo para calcular las bases (por defecto: {DATASET_PREDETERMINADO})",
-    )
-    seleccion.add_argument(
-        "--transformacion",
-        type=normalizar_dataset,
-        choices=CARPETAS_AUMENTADAS,
-        help="selección equivalente de un catálogo generado por el aumentador",
+        help="limita el cálculo a un catálogo (por defecto: hue, paletas y fashion)",
     )
     parser.add_argument(
         "--descriptor",
         choices=DESCRIPTORES,
         help="genera solo el descriptor elegido; por defecto genera los cuatro, incluido DINOv2",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.procesos is not None and args.procesos < 1:
         parser.error("--procesos debe ser al menos 1")
-    main(
+    calcular_bases(
         procesos=args.procesos,
         dataset=args.dataset,
-        transformacion=args.transformacion,
         descriptor=args.descriptor,
     )
+
+
+if __name__ == "__main__":
+    main()

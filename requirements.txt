@@ -1,5 +1,6 @@
 opencv-python==4.13.0.92
 cv2-enumerate-cameras>=1.4,<2
+filelock>=3
 scikit-image==0.26
 pandas>=2.3.3
 nbconvert==7.16.6

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from filelock import FileLock
 
 from .aumentador_de_imagenes import crear_imagenes_aumentadas
 from .datasets import (
@@ -16,8 +17,8 @@ from .datasets import (
     DATASET_PREDETERMINADO,
     DATASETS,
     RUTA_FEATURE_BASES,
-    archivos_dataset,
     carpeta_dataset,
+    inventario_dataset,
     normalizar_dataset,
 )
 from .descriptores import (
@@ -27,6 +28,7 @@ from .descriptores import (
     calcular_dinov2_lote,
     calcular_histograma,
 )
+from .manifiesto_bases import firma_base, guardar_manifiesto, leer_manifiesto
 from .preparacion_imagen import NUM_COLORES
 from .progreso_bases import ProgresoBases
 from .vecindad import DISTANCIAS_PREDETERMINADAS
@@ -100,13 +102,44 @@ def ruta_base(dataset, descriptor, *, raiz=Path("."), distancias=DISTANCIAS_PRED
     return raiz / RUTA_FEATURE_BASES / normalizar_dataset(dataset) / f"featureBase{sufijo}.npy"
 
 
-def abrir_base(archivo, cantidad, ultima_modificacion, *, mmap_mode="r"):
-    if archivo.stat().st_mtime_ns < ultima_modificacion:
+def abrir_base(archivo, cantidad, ultima_modificacion, *, mmap_mode="r", registros=None):
+    estado = archivo.stat()
+    firma = firma_base(estado)
+    guardados = leer_manifiesto(archivo, firma)
+    if guardados is not None and registros is not None:
+        vigente = guardados == registros
+    else:
+        vigente = estado.st_mtime_ns >= ultima_modificacion
+    if not vigente:
         raise ValueError(f"Base desactualizada: {archivo}")
     base = np.load(archivo, mmap_mode=mmap_mode)
-    if base.ndim == 0 or len(base) != cantidad:
+    if firma_base(archivo.stat()) != firma:
+        raise ValueError(f"La base cambió mientras se abría: {archivo}. Volvé a abrirla.")
+    if base.ndim == 0 or len(base) != cantidad or (
+        guardados is not None and len(guardados) != cantidad
+    ):
         raise ValueError(f"La cantidad de filas no coincide con el catálogo: {archivo}")
     return base
+
+
+def _base_anterior(archivo, forma, dtype, registros, ultima_modificacion):
+    try:
+        estado = archivo.stat()
+        firma = firma_base(estado)
+        guardados = leer_manifiesto(archivo, firma)
+        base = np.load(archivo, mmap_mode="r")
+    except (EOFError, OSError, ValueError):
+        return None, None, []
+    if base.ndim == 0 or base.shape[1:] != forma or base.dtype != dtype:
+        return None, None, []
+    if guardados is None:
+        if len(base) != len(registros) or estado.st_mtime_ns < ultima_modificacion:
+            return None, None, []
+        guardar_manifiesto(archivo, {firma: registros})
+        guardados = registros
+    if len(base) != len(guardados):
+        return None, None, []
+    return base, firma, guardados
 
 
 def _cargar_o_crear_base(
@@ -118,45 +151,72 @@ def _cargar_o_crear_base(
     *,
     carpetaBases,
     imagenes,
+    registros,
     ultimaModificacion,
     mmap_mode,
     progreso,
 ):
     progreso.verificar(nombre)
     archivo = carpetaBases / f"featureBase{sufijo}.npy"
-    formaCompleta = (len(imagenes), *forma)
-    try:
-        base = abrir_base(archivo, len(imagenes), ultimaModificacion, mmap_mode=mmap_mode)
-        if base.shape == formaCompleta and base.dtype == dtype:
-            progreso.lista(nombre, cache=True)
-            return base
-        del base
-    except (FileNotFoundError, ValueError):
-        pass
-
-    progreso.calcular(nombre)
-    # Escribe por filas para que Fashion pueda indexarse sin una matriz de varios GB en RAM.
-    with tempfile.NamedTemporaryFile(dir=carpetaBases, suffix=".npy", delete=False) as temporal:
-        ruta_temporal = temporal.name
-    try:
-        _escribir_base(
-            ruta_temporal, formaCompleta, dtype, calcular_descriptores, imagenes, nombre, progreso
+    with FileLock(f"{archivo}.lock"):
+        anterior, firma_anterior, registros_anteriores = _base_anterior(
+            archivo, forma, dtype, registros, ultimaModificacion
         )
-        os.replace(ruta_temporal, archivo)
-    finally:
-        if os.path.exists(ruta_temporal):
-            os.unlink(ruta_temporal)
-    base = np.load(archivo, mmap_mode=mmap_mode)
-    progreso.lista(nombre)
-    return base
+        if anterior is not None and registros_anteriores == registros:
+            progreso.lista(nombre, cache=True)
+            return anterior if mmap_mode == "r" else np.load(archivo, mmap_mode=mmap_mode)
+
+        filas_anteriores = {registro: i for i, registro in enumerate(registros_anteriores)}
+        reutilizables = []
+        pendientes = []
+        for i, (ruta, registro) in enumerate(zip(imagenes, registros, strict=True)):
+            if registro in filas_anteriores:
+                reutilizables.append((i, filas_anteriores[registro]))
+            else:
+                pendientes.append((i, ruta))
+
+        if reutilizables:
+            progreso.copiar(nombre, len(reutilizables))
+        with tempfile.NamedTemporaryFile(dir=carpetaBases, suffix=".npy", delete=False) as temporal:
+            ruta_temporal = Path(temporal.name)
+        try:
+            _escribir_base(
+                ruta_temporal, (len(imagenes), *forma), dtype, calcular_descriptores,
+                anterior, reutilizables, pendientes, nombre, progreso,
+            )
+            # Windows necesita que el proceso libere el mapeo antes de reemplazar la base.
+            del anterior
+            if inventario_dataset(imagenes[0].parent)[1] != registros:
+                raise ValueError("El catálogo cambió durante el cálculo. Volvé a ejecutar el comando.")
+
+            # El manifiesto describe ambas versiones hasta que se publique el .npy nuevo.
+            generaciones = {firma_anterior: registros_anteriores} if firma_anterior is not None else {}
+            generaciones[firma_base(ruta_temporal.stat())] = registros
+            guardar_manifiesto(archivo, generaciones)
+            os.replace(ruta_temporal, archivo)
+        finally:
+            ruta_temporal.unlink(missing_ok=True)
+        base = np.load(archivo, mmap_mode=mmap_mode)
+        progreso.lista(nombre)
+        return base
 
 
-def _escribir_base(ruta, forma, dtype, calcular_descriptores, imagenes, nombre, progreso):
+def _escribir_base(
+    ruta, forma, dtype, calcular_descriptores, anterior, reutilizables, pendientes, nombre, progreso,
+):
+    # Copia bloques acotados para que incluso el correlograma de Fashion pueda mapearse.
     featureBase = np.lib.format.open_memmap(ruta, mode="w+", dtype=dtype, shape=forma)
     try:
-        for numero, feature in enumerate(calcular_descriptores(imagenes), 1):
-            featureBase[numero - 1] = feature
-            progreso.avanzar(nombre, numero)
+        for lote in batched(reutilizables, 128):
+            destinos, origenes = zip(*lote)
+            featureBase[list(destinos)] = anterior[list(origenes)]
+        progreso.calcular(nombre, reutilizadas=len(reutilizables))
+        features = calcular_descriptores([imagen for _, imagen in pendientes])
+        for hechas, ((destino, _), feature) in enumerate(
+            zip(pendientes, features, strict=True), start=len(reutilizables) + 1
+        ):
+            featureBase[destino] = feature
+            progreso.avanzar(nombre, hechas)
         progreso.guardar(nombre)
         featureBase.flush()
     finally:
@@ -197,7 +257,7 @@ def cargar_bases(
         raise ValueError("procesos debe ser al menos 1")
 
     dataset = _seleccionar_dataset(dataset, transformacion)
-    imagenes, ultimaModificacion = archivos_dataset(carpeta_dataset(dataset))
+    imagenes, registros, ultimaModificacion = inventario_dataset(carpeta_dataset(dataset))
     if not imagenes:
         raise ValueError(f"El dataset {dataset} está vacío.")
 
@@ -208,6 +268,7 @@ def cargar_bases(
         _cargar_o_crear_base,
         carpetaBases=carpetaBases,
         imagenes=imagenes,
+        registros=registros,
         ultimaModificacion=ultimaModificacion,
         mmap_mode="r" if dataset == "fashion" else None,
     )

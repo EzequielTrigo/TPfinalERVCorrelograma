@@ -17,7 +17,7 @@ from rich.text import Text
 
 from .calcular_bases import DESCRIPTORES, _leer_imagen, abrir_base, ruta_base
 from .comparador import calcular_distancias, operaciones_descriptor, ordenar_resultados
-from .datasets import DATASETS, archivos_dataset, carpeta_dataset, normalizar_dataset
+from .datasets import DATASETS, carpeta_dataset, inventario_dataset, normalizar_dataset
 from .vecindad import DISTANCIAS_PREDETERMINADAS
 
 
@@ -129,7 +129,7 @@ def ejecutar_benchmark(
         dataset = normalizar_dataset(dataset)
         try:
             carpeta = carpeta_dataset(dataset)
-            rutas, fecha = archivos_dataset(carpeta)
+            rutas, registros, fecha = inventario_dataset(carpeta)
             if not rutas:
                 raise ValueError(f"El catálogo está vacío en {carpeta}.")
         except (OSError, ValueError) as error:
@@ -152,7 +152,7 @@ def ejecutar_benchmark(
             archivo = ruta_base(dataset, descriptor)
             inicio = perf_counter_ns()
             try:
-                base = abrir_base(archivo, len(rutas), fecha)
+                base = abrir_base(archivo, len(rutas), fecha, registros=registros)
             except (OSError, ValueError) as error:
                 reporte["omitidos"].append({
                     "dataset": dataset, "descriptor": descriptor, "motivo": str(error),

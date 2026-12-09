@@ -15,7 +15,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from .calcular_bases import DESCRIPTORES, abrir_base, ruta_base
 from .comparador import query
-from .datasets import DATASETS, archivos_dataset, carpeta_dataset
+from .datasets import DATASETS, carpeta_dataset, inventario_dataset
 
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -328,11 +328,11 @@ class AppCamara:
                 if seleccion != seleccion_actual:
                     seleccion_actual = None
                     base = None
-                    rutas, fecha = archivos_dataset(carpeta_dataset(dataset, RAIZ))
+                    rutas, registros, fecha = inventario_dataset(carpeta_dataset(dataset, RAIZ))
                     if not rutas:
                         raise ValueError(f"El catálogo {dataset} está vacío.")
                     archivo = ruta_base(dataset, descriptor, raiz=RAIZ)
-                    base = abrir_base(archivo, len(rutas), fecha)
+                    base = abrir_base(archivo, len(rutas), fecha, registros=registros)
                     seleccion_actual = seleccion
 
                 inicio = perf_counter()

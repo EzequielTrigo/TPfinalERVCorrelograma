@@ -27,6 +27,7 @@ class _Fila:
     inicio_calculo: float | None = None
     fin: float | None = None
     ultimo_hito: int = 0
+    reutilizadas: int = 0
 
 
 class ProgresoBases:
@@ -66,8 +67,19 @@ class ProgresoBases:
         self.filas[nombre].inicio = monotonic()
         self._estado(nombre, "Verificando")
 
-    def calcular(self, nombre):
-        self.filas[nombre].inicio_calculo = monotonic()
+    def copiar(self, nombre, reutilizadas):
+        self.consola.print(
+            f"{self._etiqueta(nombre)} · {reutilizadas:,} reutilizadas · "
+            f"{self.cantidad - reutilizadas:,} por calcular",
+            highlight=False,
+        )
+        self._estado(nombre, "Copiando")
+
+    def calcular(self, nombre, *, reutilizadas=0):
+        fila = self.filas[nombre]
+        fila.inicio_calculo = monotonic()
+        fila.reutilizadas = reutilizadas
+        fila.hechas = reutilizadas
         self._estado(nombre, "Calculando")
 
     def avanzar(self, nombre, hechas):
@@ -102,8 +114,8 @@ class ProgresoBases:
         restante = None
         if fila.hechas == self.cantidad:
             restante = 0
-        elif fila.estado == "Calculando" and fila.hechas:
-            velocidad = fila.hechas / max(ahora - fila.inicio_calculo, 0.001)
+        elif fila.estado == "Calculando" and fila.hechas > fila.reutilizadas:
+            velocidad = (fila.hechas - fila.reutilizadas) / max(ahora - fila.inicio_calculo, 0.001)
             restante = ceil((self.cantidad - fila.hechas) / velocidad)
         return (
             f"{fila.hechas / self.cantidad:6.1%}",
@@ -162,6 +174,7 @@ class ProgresoBases:
         colores = {
             "Pendiente": "dim",
             "Verificando": "cyan",
+            "Copiando": "cyan",
             "Calculando": "cyan",
             "Guardando": "yellow",
             "En caché": "green",
@@ -177,7 +190,7 @@ class ProgresoBases:
                     ProgressBar(
                         total=self.cantidad,
                         completed=fila.hechas,
-                        pulse=estado == "Verificando"
+                        pulse=estado in ("Verificando", "Copiando")
                         or (estado == "Calculando" and fila.hechas == 0),
                         complete_style="cyan",
                         finished_style="green",

@@ -13,7 +13,7 @@ import numpy as np
 from .benchmarks import OPERACIONES, ejecutar_benchmark
 from .calcular_bases import abrir_base, cargar_bases, main as cli_calcular_bases, ruta_base
 from .comparador import comparador, query
-from .datasets import DATASETS, DATASET_PREDETERMINADO, archivos_dataset, carpeta_dataset
+from .datasets import DATASETS, DATASET_PREDETERMINADO, archivos_dataset, carpeta_dataset, inventario_dataset
 from .descriptores import (
     DIMENSION_DINOV2,
     calcular_autocorrelograma,
@@ -173,6 +173,81 @@ class PruebasDeDatasets(unittest.TestCase):
             self.assertTrue((DATASETS["paletas"] / "prenda.jpg").is_file())
             self.assertFalse(legado.exists())
             self.assertFalse(cache.exists())
+            self.assertTrue(ruta_base("paletas", "histograma").with_suffix(".json").is_file())
+
+    def test_incremental_solo_calcula_las_imagenes_nuevas_o_modificadas(self):
+        with tempfile.TemporaryDirectory() as temporal, chdir(temporal), redirect_stdout(io.StringIO()):
+            carpeta = DATASETS["paletas"]
+            carpeta.mkdir(parents=True)
+            opciones = dict(procesos=1, dataset="paletas", descriptor="histograma")
+
+            def guardar(nombre, color):
+                ruta = carpeta / nombre
+                self.assertTrue(cv2.imwrite(str(ruta), np.full((24, 24, 3), color, np.uint8)))
+                return ruta
+
+            intacta = guardar("m.png", (32, 32, 192))
+            modificada = guardar("x.png", (32, 192, 32))
+            borrada = guardar("z.png", (192, 32, 32))
+            cargar_bases(**opciones)
+            archivo = ruta_base("paletas", "histograma")
+
+            borrada.unlink()
+            fecha_anterior = modificada.stat().st_mtime_ns
+            guardar(modificada.name, (192, 192, 32))
+            fecha_nueva = fecha_anterior + 1_000_000_000
+            os.utime(modificada, ns=(fecha_nueva, fecha_nueva))
+            nueva = guardar("a.png", (192, 32, 192))
+            rutas, registros, ultima = inventario_dataset(carpeta)
+            with self.assertRaisesRegex(ValueError, "desactualizada"):
+                abrir_base(archivo, len(rutas), ultima, registros=registros)
+
+            imagenes_leidas = []
+
+            def leer(ruta):
+                imagenes_leidas.append(ruta)
+                return cv2.imread(str(ruta))
+
+            with patch("src.calcular_bases._leer_imagen", side_effect=leer):
+                (base,) = cargar_bases(**opciones)
+                self.assertCountEqual(imagenes_leidas, [modificada, nueva])
+                (cache,) = cargar_bases(**opciones)
+                self.assertEqual(len(imagenes_leidas), 2)
+            self.assertIn(intacta, rutas)
+            np.testing.assert_array_equal(base, cache)
+            for fila, ruta in zip(base, rutas, strict=True):
+                np.testing.assert_array_equal(fila, calcular_histograma(cv2.imread(str(ruta))))
+
+    def test_publicacion_interrumpida_conserva_las_filas_previas(self):
+        with tempfile.TemporaryDirectory() as temporal, chdir(temporal), redirect_stdout(io.StringIO()):
+            carpeta = DATASETS["paletas"]
+            carpeta.mkdir(parents=True)
+            opciones = dict(procesos=1, dataset="paletas", descriptor="histograma")
+            imagen = np.full((24, 24, 3), 100, np.uint8)
+            self.assertTrue(cv2.imwrite(str(carpeta / "primera.jpg"), imagen))
+            (original,) = cargar_bases(**opciones)
+            archivo = ruta_base("paletas", "histograma")
+            rutas, registros, ultima = inventario_dataset(carpeta)
+            nueva = carpeta / "segunda.jpg"
+            self.assertTrue(cv2.imwrite(str(nueva), imagen))
+
+            reemplazar = os.replace
+
+            def interrumpir(origen, destino):
+                if destino == archivo:
+                    raise PermissionError("base en uso")
+                reemplazar(origen, destino)
+
+            with patch("src.calcular_bases.os.replace", side_effect=interrumpir):
+                with self.assertRaisesRegex(PermissionError, "base en uso"):
+                    cargar_bases(**opciones)
+            base = abrir_base(archivo, len(rutas), ultima, registros=registros, mmap_mode=None)
+            np.testing.assert_array_equal(base, original)
+
+            with patch("src.calcular_bases._leer_imagen", return_value=imagen) as leer:
+                (actualizada,) = cargar_bases(**opciones)
+                self.assertEqual(len(actualizada), 2)
+                leer.assert_called_once_with(nueva)
 
 
 if __name__ == "__main__":

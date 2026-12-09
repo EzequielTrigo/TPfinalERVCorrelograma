@@ -20,6 +20,7 @@ from .descriptores import (
     calcular_correlograma,
     calcular_histograma,
 )
+from .imagenes import leer_imagen
 
 
 class PruebasDeBusqueda(unittest.TestCase):
@@ -174,6 +175,35 @@ class PruebasDeDatasets(unittest.TestCase):
             self.assertFalse(legado.exists())
             self.assertFalse(cache.exists())
             self.assertTrue(ruta_base("paletas", "histograma").with_suffix(".json").is_file())
+
+    def test_indexa_heic_y_lo_recupera_sin_generar_un_jpg(self):
+        from PIL import Image
+        from pillow_heif import from_pillow
+
+        with tempfile.TemporaryDirectory() as temporal, chdir(temporal), redirect_stdout(io.StringIO()):
+            carpeta = DATASETS["paletas"]
+            carpeta.mkdir(parents=True)
+            jpg = carpeta / "verde.jpg"
+            self.assertTrue(cv2.imwrite(str(jpg), np.full((32, 48, 3), (20, 220, 20), np.uint8)))
+            opciones = dict(procesos=1, dataset="paletas", descriptor="histograma")
+            cargar_bases(**opciones)
+
+            heic = carpeta / "roja.HEIC"
+            from_pillow(Image.new("RGB", (48, 32), (220, 30, 10))).save(heic)
+            original = heic.read_bytes()
+            imagen = leer_imagen(heic)
+            self.assertEqual(imagen.shape, (32, 48, 3))
+            self.assertEqual(imagen.dtype, np.uint8)
+            self.assertGreater(imagen[16, 24, 2], 200)
+
+            with patch("src.calcular_bases._leer_imagen", wraps=leer_imagen) as leer:
+                (base,) = cargar_bases(**opciones)
+                leer.assert_called_once_with(heic)
+            rutas, _ = archivos_dataset(carpeta)
+            resultados = query(imagen, base, "histograma", dbNames=[ruta.name for ruta in rutas])
+            self.assertEqual(resultados[0], ("roja.HEIC", 0.0))
+            self.assertEqual(set(carpeta.iterdir()), {jpg, heic})
+            self.assertEqual(heic.read_bytes(), original)
 
     def test_incremental_solo_calcula_las_imagenes_nuevas_o_modificadas(self):
         with tempfile.TemporaryDirectory() as temporal, chdir(temporal), redirect_stdout(io.StringIO()):

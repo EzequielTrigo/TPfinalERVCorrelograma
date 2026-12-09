@@ -7,7 +7,6 @@ from itertools import batched
 from multiprocessing import get_context
 from pathlib import Path
 
-import cv2
 import numpy as np
 from filelock import FileLock
 
@@ -28,17 +27,11 @@ from .descriptores import (
     calcular_dinov2_lote,
     calcular_histograma,
 )
+from .imagenes import NUM_COLORES
+from .imagenes import leer_imagen as _leer_imagen
 from .manifiesto_bases import firma_base, guardar_manifiesto, leer_manifiesto
-from .preparacion_imagen import NUM_COLORES
 from .progreso_bases import ProgresoBases
 from .vecindad import DISTANCIAS_PREDETERMINADAS
-
-
-def _leer_imagen(ruta):
-    imagen = cv2.imread(str(ruta))
-    if imagen is None:
-        raise ValueError(f"No se pudo leer la imagen: {ruta}")
-    return imagen
 
 
 def _calcular_desde_archivo(calcularFeature, ruta):

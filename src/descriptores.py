@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .preparacion_imagen import NUM_COLORES, preparar_imagen
+from .imagenes import NUM_COLORES, preparar_imagen
 from .vecindad import DISTANCIAS_PREDETERMINADAS, pares_vecinos
 
 

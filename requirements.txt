@@ -1,4 +1,5 @@
 opencv-python==4.13.0.92
+pillow-heif>=1,<2
 cv2-enumerate-cameras>=1.4,<2
 filelock>=3
 scikit-image==0.26

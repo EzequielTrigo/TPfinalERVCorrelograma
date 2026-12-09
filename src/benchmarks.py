@@ -15,9 +15,10 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from .calcular_bases import DESCRIPTORES, _leer_imagen, abrir_base, ruta_base
+from .calcular_bases import DESCRIPTORES, abrir_base, ruta_base
 from .comparador import calcular_distancias, operaciones_descriptor, ordenar_resultados
 from .datasets import DATASETS, carpeta_dataset, inventario_dataset, normalizar_dataset
+from .imagenes import leer_imagen
 from .vecindad import DISTANCIAS_PREDETERMINADAS
 
 
@@ -30,7 +31,7 @@ def _ms(inicio, fin):
 
 def medir_query(ruta, base, nombres, calcular, distancia, top_k):
     inicio = perf_counter_ns()
-    imagen = _leer_imagen(ruta)
+    imagen = leer_imagen(ruta)
     leida = perf_counter_ns()
     vector = calcular(imagen)
     extraido = perf_counter_ns()

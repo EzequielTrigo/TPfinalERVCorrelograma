@@ -16,6 +16,7 @@ from PIL import Image, ImageOps, ImageTk
 from .calcular_bases import DESCRIPTORES, abrir_base, ruta_base
 from .comparador import query
 from .datasets import DATASETS, carpeta_dataset, inventario_dataset
+from .imagenes import leer_imagen
 
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -115,8 +116,11 @@ def recorte_centrado(imagen, porcentaje):
 
 @lru_cache(maxsize=64)
 def leer_miniatura(ruta):
-    imagen = cv2.imread(str(ruta))
-    if imagen is None or max(imagen.shape[:2]) <= 480:
+    try:
+        imagen = leer_imagen(ruta)
+    except ValueError:
+        return None
+    if max(imagen.shape[:2]) <= 480:
         return imagen
     alto, ancho = imagen.shape[:2]
     escala = 480 / max(alto, ancho)

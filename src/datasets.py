@@ -14,7 +14,8 @@ CARPETAS_LEGACY = {
     "hue": Path("imagenesAumentadas"),
     "paletas": Path("imagenesAumentadasLuminosidad"),
 }
-EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
+EXTENSIONES_HEIF = {".heic", ".heif"}
+EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"} | EXTENSIONES_HEIF
 
 
 def normalizar_dataset(nombre):

@@ -27,8 +27,6 @@ python -m src.calcular_bases --dataset fashion --descriptor histograma
 
 Sin argumentos, `python -m src.calcular_bases` calcula o reutiliza los cuatro descriptores para Hue, Paletas y Fashion. Usá `--dataset` para elegir un solo catálogo o `--descriptor` para elegir un solo descriptor. Las bases vigentes se reutilizan.
 
-Cada base guarda un manifiesto `.json` junto al `.npy`. Al volver a ejecutar el comando después de agregar o modificar imágenes, se calculan solo sus descriptores. Las filas vigentes se copian al nuevo archivo y las imágenes eliminadas se excluyen. Una base antigua que todavía esté vigente se registra al ejecutar el comando sin recalcularla. Si el catálogo ya cambió antes de que existiera el manifiesto, esa base requiere un recálculo inicial.
-
 En `src/consulta_imagenes.ipynb`, elegí `dataset = "fashion"`, `"hue"` o `"paletas"` y volvé a ejecutar la celda de configuración. La búsqueda y la evaluación por lotes usan las bases calculadas para ese catálogo.
 
 ## Benchmark de consultas individuales

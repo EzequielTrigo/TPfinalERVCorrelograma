@@ -92,7 +92,7 @@ class PruebasDeBusqueda(unittest.TestCase):
 
 class PruebasDeRanking(unittest.TestCase):
     def test_top_diez_combina_resultados_de_ambos_bloques(self):
-        valores = np.concatenate((np.arange(7, 1007), np.arange(7)))
+        valores = np.concatenate((np.arange(7, 19), np.arange(7)))
         base = valores.astype(np.uint32).reshape(-1, 1)
         nombres = [f"{valor}.png" for valor in valores]
 

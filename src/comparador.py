@@ -28,9 +28,11 @@ def calcular_distancias(featureImagen, featureBase, f_comp=d1):
     vec_de_base = featureBase.reshape(len(featureBase), -1)
     vec_distancias = np.empty(len(vec_de_base))
 
-    for i in range(0, len(vec_de_base), 1000):
-        bloque = vec_de_base[i : i + 1000].astype(np.float32, copy=False)
-        vec_distancias[i : i + 1000] = f_comp(vec_imagen, bloque)
+    filas_por_lote = 12
+    for inicio in range(0, len(vec_de_base), filas_por_lote):
+        fin = inicio + filas_por_lote
+        bloque = vec_de_base[inicio:fin].astype(np.float32, copy=False)
+        vec_distancias[inicio:fin] = f_comp(vec_imagen, bloque)
     return vec_distancias
 
 

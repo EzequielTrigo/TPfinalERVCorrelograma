@@ -107,6 +107,53 @@ def calcular_dinov2_lote(imagenes):
         vectores = torch.nn.functional.normalize(cls, dim=1)
     return vectores.cpu().numpy()
 
+def visualizar_pca_dinov2(imagen):
+    import torch
+    import numpy as np
+    from sklearn.decomposition import PCA
+    from skimage.filters import threshold_otsu
+
+    procesador, modelo = _cargar_modelo()
+    rgb = Image.fromarray(cv2.cvtColor(imagen, cv2.COLOR_BGR2RGB))
+    entrada = procesador(images=rgb, return_tensors="pt").to(modelo.device)
+    with torch.inference_mode():
+        tokens = modelo(**entrada).last_hidden_state
+
+    # Extraemos los patches, descartando CLS y tokens de registro.
+    cantidad_registros = getattr(modelo.config, "num_register_tokens", 0)
+    patches = tokens[0, 1 + cantidad_registros:, :].cpu().numpy()
+
+    # Calculamos las dimensiones de la grilla.
+    patch_size = modelo.config.patch_size
+    alto = entrada.pixel_values.shape[-2] // patch_size
+    ancho = entrada.pixel_values.shape[-1] // patch_size
+
+    # PCA sobre los patches.
+    componentes = PCA(n_components=3).fit_transform(patches)
+    componentes = componentes.reshape(alto, ancho, 3)
+
+    # Normalizamos los componentes para formar una imagen RGB.
+    minimo = componentes.min(axis=(0, 1), keepdims=True)
+    maximo = componentes.max(axis=(0, 1), keepdims=True)
+
+    rgb_pca = np.divide(
+        componentes - minimo,
+        maximo - minimo,
+        out=np.zeros_like(componentes),
+        where=(maximo - minimo) > 0
+    )
+
+    rgb_pca = (rgb_pca * 255).astype(np.uint8)
+
+    # Segmentamos usando el primer componente.
+    pc1 = componentes[..., 0]
+    umbral = threshold_otsu(pc1)
+    mascara = pc1 > umbral
+
+    sin_fondo = rgb_pca.copy()
+    sin_fondo[~mascara] = 0
+
+    return rgb_pca, sin_fondo
 
 def calcular_dinov2(imagen):
     return calcular_dinov2_lote((imagen,))[0]

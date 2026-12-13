@@ -12,3 +12,6 @@ matplotlib>=3.8
 torch>=2.10
 transformers
 rich>=14.1
+scikit-learn
+scikit-image
+cv2

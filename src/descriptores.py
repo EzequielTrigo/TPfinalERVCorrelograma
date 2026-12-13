@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from .imagenes import NUM_COLORES, preparar_imagen
+from PIL import Image
 
 DISTANCIAS_PREDETERMINADAS = (1, 4, 6, 8)
 

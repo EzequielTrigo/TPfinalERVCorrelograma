@@ -3,12 +3,12 @@ from functools import partial
 import numpy as np
 
 from .descriptores import (
+    DISTANCIAS_PREDETERMINADAS,
     calcular_autocorrelograma,
     calcular_correlograma,
     calcular_dinov2,
     calcular_histograma,
 )
-from .vecindad import DISTANCIAS_PREDETERMINADAS
 
 
 def d1(f1, f2):

@@ -22,6 +22,7 @@ from .datasets import (
 )
 from .descriptores import (
     DIMENSION_DINOV2,
+    DISTANCIAS_PREDETERMINADAS,
     calcular_autocorrelograma,
     calcular_correlograma,
     calcular_dinov2_lote,
@@ -31,8 +32,6 @@ from .imagenes import NUM_COLORES
 from .imagenes import leer_imagen as _leer_imagen
 from .manifiesto_bases import firma_base, guardar_manifiesto, leer_manifiesto
 from .progreso_bases import ProgresoBases
-from .vecindad import DISTANCIAS_PREDETERMINADAS
-
 
 # Los archivos históricos sin sufijo corresponden a estas distancias.
 _DISTANCIAS_BASES_SIN_SUFIJO = (1, 10, 20, 40)
@@ -94,12 +93,21 @@ def _configurar_descriptores(
 DESCRIPTORES = tuple(_configurar_descriptores())
 
 
-def ruta_base(dataset, descriptor, *, raiz=Path("."), distancias=DISTANCIAS_PREDETERMINADAS):
+def ruta_base(
+    dataset, descriptor, *, raiz=Path("."), distancias=DISTANCIAS_PREDETERMINADAS
+):
     sufijo = _configurar_descriptores(distancias)[descriptor][0]
-    return raiz / RUTA_FEATURE_BASES / normalizar_dataset(dataset) / f"featureBase{sufijo}.npy"
+    return (
+        raiz
+        / RUTA_FEATURE_BASES
+        / normalizar_dataset(dataset)
+        / f"featureBase{sufijo}.npy"
+    )
 
 
-def abrir_base(archivo, cantidad, ultima_modificacion, *, mmap_mode="r", registros=None):
+def abrir_base(
+    archivo, cantidad, ultima_modificacion, *, mmap_mode="r", registros=None
+):
     estado = archivo.stat()
     firma = firma_base(estado)
     guardados = leer_manifiesto(archivo, firma)
@@ -111,9 +119,13 @@ def abrir_base(archivo, cantidad, ultima_modificacion, *, mmap_mode="r", registr
         raise ValueError(f"Base desactualizada: {archivo}")
     base = np.load(archivo, mmap_mode=mmap_mode)
     if firma_base(archivo.stat()) != firma:
-        raise ValueError(f"La base cambió mientras se abría: {archivo}. Volvé a abrirla.")
-    if base.ndim == 0 or len(base) != cantidad or (
-        guardados is not None and len(guardados) != cantidad
+        raise ValueError(
+            f"La base cambió mientras se abría: {archivo}. Volvé a abrirla."
+        )
+    if (
+        base.ndim == 0
+        or len(base) != cantidad
+        or (guardados is not None and len(guardados) != cantidad)
     ):
         raise ValueError(f"La cantidad de filas no coincide con el catálogo: {archivo}")
     return base
@@ -161,9 +173,13 @@ def _cargar_o_crear_base(
         )
         if anterior is not None and registros_anteriores == registros:
             progreso.lista(nombre, cache=True)
-            return anterior if mmap_mode == "r" else np.load(archivo, mmap_mode=mmap_mode)
+            return (
+                anterior if mmap_mode == "r" else np.load(archivo, mmap_mode=mmap_mode)
+            )
 
-        filas_anteriores = {registro: i for i, registro in enumerate(registros_anteriores)}
+        filas_anteriores = {
+            registro: i for i, registro in enumerate(registros_anteriores)
+        }
         reutilizables = []
         pendientes = []
         for i, (ruta, registro) in enumerate(zip(imagenes, registros, strict=True)):
@@ -174,20 +190,35 @@ def _cargar_o_crear_base(
 
         if reutilizables:
             progreso.copiar(nombre, len(reutilizables))
-        with tempfile.NamedTemporaryFile(dir=carpetaBases, suffix=".npy", delete=False) as temporal:
+        with tempfile.NamedTemporaryFile(
+            dir=carpetaBases, suffix=".npy", delete=False
+        ) as temporal:
             ruta_temporal = Path(temporal.name)
         try:
             _escribir_base(
-                ruta_temporal, (len(imagenes), *forma), dtype, calcular_descriptores,
-                anterior, reutilizables, pendientes, nombre, progreso,
+                ruta_temporal,
+                (len(imagenes), *forma),
+                dtype,
+                calcular_descriptores,
+                anterior,
+                reutilizables,
+                pendientes,
+                nombre,
+                progreso,
             )
             # Windows necesita que el proceso libere el mapeo antes de reemplazar la base.
             del anterior
             if inventario_dataset(imagenes[0].parent)[1] != registros:
-                raise ValueError("El catálogo cambió durante el cálculo. Volvé a ejecutar el comando.")
+                raise ValueError(
+                    "El catálogo cambió durante el cálculo. Volvé a ejecutar el comando."
+                )
 
             # El manifiesto describe ambas versiones hasta que se publique el .npy nuevo.
-            generaciones = {firma_anterior: registros_anteriores} if firma_anterior is not None else {}
+            generaciones = (
+                {firma_anterior: registros_anteriores}
+                if firma_anterior is not None
+                else {}
+            )
             generaciones[firma_base(ruta_temporal.stat())] = registros
             guardar_manifiesto(archivo, generaciones)
             os.replace(ruta_temporal, archivo)
@@ -199,7 +230,15 @@ def _cargar_o_crear_base(
 
 
 def _escribir_base(
-    ruta, forma, dtype, calcular_descriptores, anterior, reutilizables, pendientes, nombre, progreso,
+    ruta,
+    forma,
+    dtype,
+    calcular_descriptores,
+    anterior,
+    reutilizables,
+    pendientes,
+    nombre,
+    progreso,
 ):
     # Copia bloques acotados para que incluso el correlograma de Fashion pueda mapearse.
     featureBase = np.lib.format.open_memmap(ruta, mode="w+", dtype=dtype, shape=forma)
@@ -254,7 +293,9 @@ def cargar_bases(
         raise ValueError("procesos debe ser al menos 1")
 
     dataset = _seleccionar_dataset(dataset, transformacion)
-    imagenes, registros, ultimaModificacion = inventario_dataset(carpeta_dataset(dataset))
+    imagenes, registros, ultimaModificacion = inventario_dataset(
+        carpeta_dataset(dataset)
+    )
     if not imagenes:
         raise ValueError(f"El dataset {dataset} está vacío.")
 
@@ -273,12 +314,14 @@ def cargar_bases(
     clasicos = tuple(nombre for nombre in seleccion if nombre != "dinov2")
 
     with ProgresoBases(dataset, seleccion, len(imagenes)) as progreso:
+
         def cargar_seleccion(nombres, executor=None):
             registro = _configurar_descriptores(
                 distancias, executor=executor, procesos=procesos
             )
             return tuple(
-                cargarBase(nombre, *registro[nombre], progreso=progreso) for nombre in nombres
+                cargarBase(nombre, *registro[nombre], progreso=progreso)
+                for nombre in nombres
             )
 
         if procesos > 1 and clasicos:

@@ -1,19 +1,25 @@
-"""Busca las prendas más similares al recorte de una cámara."""
+"""Amplía un catálogo de prendas y busca imágenes similares desde la cámara."""
 
+import os
 import tkinter as tk
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from queue import Empty, Queue
+from shutil import copyfile
 from sys import platform
+from tempfile import NamedTemporaryFile
 from threading import Event, Thread
 from time import perf_counter
 from tkinter import filedialog, messagebox, ttk
+from uuid import uuid4
 
 import cv2
+import numpy as np
 from cv2_enumerate_cameras import enumerate_cameras, supported_backends
 from PIL import Image, ImageOps, ImageTk
 
-from .calcular_bases import DESCRIPTORES, abrir_base, ruta_base
+from .calcular_bases import DESCRIPTORES, abrir_base, cargar_bases, ruta_base
 from .comparador import query
 from .datasets import DATASETS, EXTENSIONES_IMAGEN, carpeta_dataset, inventario_dataset
 from .imagenes import leer_imagen
@@ -21,6 +27,58 @@ from .imagenes import leer_imagen
 
 RAIZ = Path(__file__).resolve().parents[1]
 MAX_RESULTADOS = 10
+FILTRO_IMAGENES = [("Imágenes", tuple(f"*{ext}" for ext in sorted(EXTENSIONES_IMAGEN)))]
+
+
+@dataclass(frozen=True)
+class AltaCatalogo:
+    dataset: str
+    descriptor: str
+    origen: Path | np.ndarray
+
+
+def guardar_en_catalogo(dataset, origen, *, raiz):
+    carpeta = carpeta_dataset(dataset, raiz)
+    es_archivo = isinstance(origen, Path)
+    extension = origen.suffix.casefold() if es_archivo else ".png"
+    if extension not in EXTENSIONES_IMAGEN:
+        raise ValueError("El formato de imagen no está admitido.")
+    prefijo = "importada" if es_archivo else "camara"
+    destino = carpeta / f"{prefijo}-{uuid4().hex}{extension}"
+    carpeta.parent.mkdir(parents=True, exist_ok=True)
+    # El inventario solo debe ver la imagen una vez escrita y validada.
+    with NamedTemporaryFile(dir=carpeta.parent, suffix=extension, delete=False) as archivo:
+        temporal = Path(archivo.name)
+    try:
+        if es_archivo:
+            copyfile(origen, temporal)
+            leer_imagen(temporal)
+        else:
+            ok, codificada = cv2.imencode(extension, origen)
+            if not ok:
+                raise ValueError("No se pudo codificar el recorte.")
+            temporal.write_bytes(codificada.tobytes())
+        carpeta.mkdir(exist_ok=True)
+        os.replace(temporal, destino)
+    finally:
+        temporal.unlink(missing_ok=True)
+    return destino
+
+
+def abrir_catalogo(dataset, descriptor, *, raiz):
+    carpeta = carpeta_dataset(dataset, raiz)
+    archivo = ruta_base(dataset, descriptor, raiz=raiz)
+    rutas, registros, fecha = inventario_dataset(carpeta)
+    if not rutas:
+        raise ValueError(f"El catálogo {dataset} está vacío.")
+    try:
+        base = abrir_base(archivo, len(rutas), fecha, registros=registros)
+    except (FileNotFoundError, EOFError, ValueError):
+        cargar_bases(procesos=1, dataset=dataset, descriptor=descriptor, raiz=raiz)
+        # Volvé a comprobar que las rutas correspondan a la base publicada.
+        rutas, registros, fecha = inventario_dataset(carpeta)
+        base = abrir_base(archivo, len(rutas), fecha, registros=registros)
+    return rutas, base
 
 
 def tema_oscuro(ventana):
@@ -147,8 +205,10 @@ class AppCamara:
         self.ultimo_fotograma = None
         self.vista_anterior = None
         self.revision = 0
-        self.consultas = Queue(maxsize=1)
+        self.trabajos = Queue()
         self.resultados = Queue()
+        self.altas = Queue()
+        self.alta_pendiente = False
         self.ocupada = False
         self.proxima_consulta = 0
         self.ultimos_resultados = ()
@@ -214,6 +274,17 @@ class AppCamara:
             variable=self.top_k, resolution=1,
         )
         self.slider_resultados.grid(row=1, column=len(opciones), sticky="w")
+
+        alta = ttk.Frame(contenido, padding=(0, 10, 0, 0))
+        alta.pack(fill="x")
+        self.boton_importar = ttk.Button(alta, text="Importar al catálogo…", command=self.importar_imagen)
+        self.boton_importar.pack(side="left", padx=(0, 8))
+        self.boton_agregar = ttk.Button(
+            alta, text="Añadir recorte al catálogo", state="disabled", command=self.agregar_recorte,
+        )
+        self.boton_agregar.pack(side="left", padx=(0, 8))
+        self.estado_alta = ttk.Label(alta, wraplength=380)
+        self.estado_alta.pack(side="left", fill="x", expand=True)
 
         self.vistas = ttk.Frame(contenido, padding=(0, 16, 0, 0))
         self.vistas.pack(fill="both", expand=True)
@@ -348,9 +419,25 @@ class AppCamara:
         rutas = base = None
         while not self.fin.is_set():
             try:
-                revision, dataset, descriptor, imagen, top_k = self.consultas.get(timeout=0.1)
+                trabajo = self.trabajos.get(timeout=0.1)
             except Empty:
                 continue
+            if isinstance(trabajo, AltaCatalogo):
+                seleccion = (trabajo.dataset, trabajo.descriptor)
+                ruta = None
+                motivo = ""
+                try:
+                    ruta = guardar_en_catalogo(trabajo.dataset, trabajo.origen, raiz=RAIZ)
+                    # Liberá el mapeo antes de reemplazar la base en Windows.
+                    seleccion_actual = base = None
+                    rutas, base = abrir_catalogo(*seleccion, raiz=RAIZ)
+                    seleccion_actual = seleccion
+                except Exception as error:
+                    motivo = str(error) or type(error).__name__
+                self.altas.put((trabajo, ruta, motivo))
+                continue
+
+            revision, dataset, descriptor, imagen, top_k = trabajo
             motivo = ""
             resultado = None
             try:
@@ -358,11 +445,7 @@ class AppCamara:
                 if seleccion != seleccion_actual:
                     seleccion_actual = None
                     base = None
-                    rutas, registros, fecha = inventario_dataset(carpeta_dataset(dataset, RAIZ))
-                    if not rutas:
-                        raise ValueError(f"El catálogo {dataset} está vacío.")
-                    archivo = ruta_base(dataset, descriptor, raiz=RAIZ)
-                    base = abrir_base(archivo, len(rutas), fecha, registros=registros)
+                    rutas, base = abrir_catalogo(dataset, descriptor, raiz=RAIZ)
                     seleccion_actual = seleccion
 
                 inicio = perf_counter()
@@ -382,7 +465,50 @@ class AppCamara:
                 motivo = f"Falta el catálogo o la base de {dataset} / {descriptor}."
             except Exception as error:
                 motivo = str(error) or type(error).__name__
-            self.resultados.put((revision, resultado, motivo))
+            self.resultados.put((revision, resultado, motivo, base is not None))
+
+    def importar_imagen(self):
+        nombre = filedialog.askopenfilename(
+            parent=self.ventana, title="Importar imagen al catálogo", filetypes=FILTRO_IMAGENES,
+        )
+        if nombre:
+            self.solicitar_alta(Path(nombre))
+
+    def agregar_recorte(self):
+        imagen = self.ultimo_fotograma
+        if imagen is not None:
+            x, y, lado = recorte_centrado(imagen, int(self.recorte.get()))
+            self.solicitar_alta(imagen[y:y + lado, x:x + lado].copy())
+
+    def solicitar_alta(self, origen):
+        if self.alta_pendiente:
+            return
+        dataset, descriptor = self.dataset.get(), self.descriptor.get()
+        self.alta_pendiente = True
+        self.actualizar_botones_alta()
+        self.invalidar_busqueda()
+        self.estado_alta.configure(text=f"Añadiendo imagen a {dataset} y actualizando {descriptor}…")
+        self.trabajos.put_nowait(AltaCatalogo(dataset.casefold(), descriptor.casefold(), origen))
+
+    def actualizar_botones_alta(self):
+        self.boton_importar.configure(state="disabled" if self.alta_pendiente else "normal")
+        puede_recortar = not self.alta_pendiente and self.ultimo_fotograma is not None
+        self.boton_agregar.configure(state="normal" if puede_recortar else "disabled")
+
+    def finalizar_alta(self, trabajo, ruta, error):
+        self.alta_pendiente = False
+        self.actualizar_botones_alta()
+        dataset = trabajo.dataset.capitalize()
+        if ruta is None:
+            self.estado_alta.configure(text=f"No se pudo añadir la imagen a {dataset}. {error}")
+        elif error:
+            self.estado_alta.configure(text=f"Imagen guardada en {dataset}. No se pudo actualizar la base. {error}")
+            seleccion = (self.dataset.get().casefold(), self.descriptor.get().casefold())
+            if (trabajo.dataset, trabajo.descriptor) == seleccion:
+                self.consulta_foto_pendiente = False
+                self.proxima_consulta = perf_counter() + 10
+        else:
+            self.estado_alta.configure(text=f"Imagen añadida a {dataset}. Ya está disponible para consultas.")
 
     def alternar_camara(self):
         if self.sesion_camara[1] is not None:
@@ -397,6 +523,7 @@ class AppCamara:
     def solicitar_camara(self, nombre):
         self.sesion_camara = (self.sesion_camara[0] + 1, nombre)
         self.ultimo_fotograma = None
+        self.actualizar_botones_alta()
         self.vista_anterior = None
         self.boton_camara.configure(text="Iniciar cámara" if nombre is None else "Detener cámara")
         self.vista_camara.configure(image="", text="Cámara detenida" if nombre is None else "Abriendo cámara…")
@@ -467,7 +594,7 @@ class AppCamara:
         nombre = filedialog.askopenfilename(
             parent=self.ventana, title="Elegir la prenda correcta del catálogo",
             initialdir=primera.parent,
-            filetypes=[("Imágenes", tuple(f"*{ext}" for ext in sorted(EXTENSIONES_IMAGEN)))],
+            filetypes=FILTRO_IMAGENES,
         )
         if not nombre:
             return
@@ -599,19 +726,22 @@ class AppCamara:
             previa = imagen.copy()
             cv2.rectangle(previa, (x, y), (x + lado - 1, y + lado - 1), (75, 230, 155), 2)
             self.mostrar_imagen(self.vista_camara, previa)
+            primer_fotograma = self.ultimo_fotograma is None
             self.ultimo_fotograma = imagen
             self.vista_anterior = vista
+            if primer_fotograma:
+                self.actualizar_botones_alta()
 
         ahora = perf_counter()
         corresponde_buscar = self.consulta_foto_pendiente if modo_foto else ahora >= self.proxima_consulta
-        if self.ocupada or not corresponde_buscar:
+        if self.ocupada or self.alta_pendiente or not corresponde_buscar:
             return
         self.ocupada = True
         self.consulta_foto_pendiente = False
         self.proxima_consulta = ahora + 1 / int(self.frecuencia.get())
         # Una foto conserva incluso los puestos que quedan fuera de la galería.
         top_k = None if modo_foto else self.top_k.get()
-        self.consultas.put_nowait((
+        self.trabajos.put_nowait((
             self.revision, self.dataset.get().casefold(), self.descriptor.get().casefold(),
             imagen[y:y + lado, x:x + lado].copy(), top_k,
         ))
@@ -627,7 +757,7 @@ class AppCamara:
             self.aplicar_dispositivos(dispositivos, error)
 
         try:
-            revision, resultado, error = self.resultados.get_nowait()
+            revision, resultado, error, base_lista = self.resultados.get_nowait()
         except Empty:
             pass
         else:
@@ -641,7 +771,14 @@ class AppCamara:
                     self.estado_busqueda.configure(text=f"Primera: {nombre}\nConsulta: {ms:.0f} ms")
                 else:
                     self.estado_busqueda.configure(text=error)
-                    self.proxima_consulta = perf_counter() + 2
+                    self.proxima_consulta = perf_counter() + (2 if base_lista else 10)
+
+        try:
+            alta = self.altas.get_nowait()
+        except Empty:
+            pass
+        else:
+            self.finalizar_alta(*alta)
 
         version, imagen, error = self.fotograma
         if self.sesion_camara[1] is not None and version == self.sesion_camara[0]:

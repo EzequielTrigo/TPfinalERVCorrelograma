@@ -277,8 +277,9 @@ def cargar_bases(
     dataset=None,
     transformacion=None,
     descriptor=None,
+    raiz=Path("."),
 ):
-    """Devuelve las matrices de un solo catálogo, con Paletas como opción predeterminada."""
+    """Devuelve las matrices de un catálogo en la raíz indicada (Paletas por defecto)."""
     if descriptor is not None and descriptor not in DESCRIPTORES:
         raise ValueError(f"Descriptor desconocido: {descriptor!r}")
     distancias = DISTANCIAS_PREDETERMINADAS if distancias is None else tuple(distancias)
@@ -292,14 +293,15 @@ def cargar_bases(
     if procesos < 1:
         raise ValueError("procesos debe ser al menos 1")
 
+    raiz = Path(raiz)
     dataset = _seleccionar_dataset(dataset, transformacion)
     imagenes, registros, ultimaModificacion = inventario_dataset(
-        carpeta_dataset(dataset)
+        carpeta_dataset(dataset, raiz)
     )
     if not imagenes:
         raise ValueError(f"El dataset {dataset} está vacío.")
 
-    carpetaBases = RUTA_FEATURE_BASES / dataset
+    carpetaBases = raiz / RUTA_FEATURE_BASES / dataset
     carpetaBases.mkdir(parents=True, exist_ok=True)
     procesos = min(procesos, max(1, len(imagenes)))
     cargarBase = partial(

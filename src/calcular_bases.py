@@ -35,6 +35,7 @@ from .progreso_bases import ProgresoBases
 
 # Los archivos históricos sin sufijo corresponden a estas distancias.
 _DISTANCIAS_BASES_SIN_SUFIJO = (1, 10, 20, 40)
+_VERSION_CORRELOGRAMAS = "_lab_v3"
 
 
 def _calcular_desde_archivo(calcularFeature, ruta):
@@ -67,13 +68,13 @@ def _configurar_descriptores(
     por_imagen = partial(_calcular_descriptores, executor=executor, procesos=procesos)
     return {
         "correlograma": (
-            sufijoDistancias,
+            _VERSION_CORRELOGRAMAS + sufijoDistancias,
             partial(por_imagen, partial(calcular_correlograma, distancias=distancias)),
             (len(distancias), NUM_COLORES, NUM_COLORES),
             np.float32,
         ),
         "autocorrelograma": (
-            "Autocorrelograma" + sufijoDistancias,
+            "Autocorrelograma" + _VERSION_CORRELOGRAMAS + sufijoDistancias,
             partial(
                 por_imagen, partial(calcular_autocorrelograma, distancias=distancias)
             ),

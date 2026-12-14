@@ -106,6 +106,31 @@ class PruebasDeBusqueda(unittest.TestCase):
                 self.assertLess(distancia, resultados[1][1])
 
 
+    def test_correlogramas_conservan_los_votos_en_su_intervalo_de_color(self):
+        for calcular in self.extractores[:2]:
+            with self.subTest(descriptor=calcular.func.__name__):
+                feature = calcular(self.consulta)
+                filas = feature.reshape(len(feature), -1)
+                np.testing.assert_array_equal(np.count_nonzero(filas, axis=1), 1)
+
+    def test_correlogramas_recuperan_la_misma_prenda_en_otra_toma(self):
+        archivo = Path(__file__).resolve().parents[1] / "archive"
+        fotos = archivo / "imagenes_nuestras_para_query"
+        consulta = leer_imagen(fotos / "fotoeze2fondoSimilar.jpg")
+        referencia = leer_imagen(fotos / "imagenes_en_DB/fotoeze2v0.jpg")
+        casos = (
+            ("correlograma", self.extractores[0], "d9cf9703-1375-4381-a625-d4ea016cc47c.jpg"),
+            ("autocorrelograma", self.extractores[1], "41ead3d3-9d88-435e-8e6d-2c283fac7e91.jpg"),
+        )
+        for descriptor, calcular, nombre in casos:
+            with self.subTest(descriptor=descriptor):
+                otra_prenda = leer_imagen(archivo / "images_compressed" / nombre)
+                base = np.stack([calcular(otra_prenda), calcular(referencia)])
+                [(indice, distancia)] = query(consulta, base, descriptor, top_k=1)
+                self.assertEqual(indice, 1)
+                self.assertGreater(distancia, 0)
+
+
 class PruebasDeRanking(unittest.TestCase):
     def test_top_diez_combina_resultados_de_ambos_bloques(self):
         valores = np.concatenate((np.arange(7, 19), np.arange(7)))
@@ -128,7 +153,7 @@ class PruebasDeRanking(unittest.TestCase):
 
 
 class PruebasDeDatasets(unittest.TestCase):
-    def test_distancias_nuevas_no_reutilizan_la_base_anterior(self):
+    def test_correlogramas_separan_bases_por_version_y_distancias(self):
         distancias_anteriores = (1, 10, 20, 40)
         with (
             tempfile.TemporaryDirectory() as temporal,
@@ -140,23 +165,38 @@ class PruebasDeDatasets(unittest.TestCase):
             imagen = np.full((48, 48, 3), 128, dtype=np.uint8)
             self.assertTrue(cv2.imwrite(str(carpeta / "prenda.png"), imagen))
 
-            for descriptor in ("correlograma", "autocorrelograma"):
+            prefijos = {
+                "correlograma": "featureBase",
+                "autocorrelograma": "featureBaseAutocorrelograma",
+            }
+            for descriptor, prefijo in prefijos.items():
                 with self.subTest(descriptor=descriptor):
                     (anterior,) = cargar_bases(
                         procesos=1,
                         descriptor=descriptor,
                         distancias=distancias_anteriores,
                     )
-                    (actual,) = cargar_bases(procesos=1, descriptor=descriptor)
                     ruta_anterior = ruta_base(
                         "paletas", descriptor, distancias=distancias_anteriores
                     )
                     ruta_actual = ruta_base("paletas", descriptor)
+                    rutas_legacy = (
+                        ruta_actual.with_name(f"{prefijo}_d1-4-6-8.npy"),
+                        ruta_actual.with_name(f"{prefijo}_lab_v2_d1-4-6-8.npy"),
+                    )
+                    base_legacy = np.zeros_like(anterior)
+                    for ruta in rutas_legacy:
+                        np.save(ruta, base_legacy)
+                    (actual,) = cargar_bases(procesos=1, descriptor=descriptor)
 
                     self.assertNotEqual(ruta_actual, ruta_anterior)
+                    self.assertNotIn(ruta_actual, rutas_legacy)
                     self.assertEqual(actual.shape, anterior.shape)
                     self.assertFalse(np.array_equal(actual, anterior))
+                    self.assertFalse(np.array_equal(actual, base_legacy))
                     np.testing.assert_array_equal(np.load(ruta_anterior), anterior)
+                    for ruta in rutas_legacy:
+                        np.testing.assert_array_equal(np.load(ruta), base_legacy)
                     self.assertEqual(
                         query(imagen, actual, descriptor, top_k=1), [(0, 0.0)]
                     )

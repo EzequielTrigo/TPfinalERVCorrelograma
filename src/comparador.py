@@ -15,6 +15,10 @@ def d1(f1, f2):
     return np.sum(np.abs(f1 - f2) / (1.0 + f1 + f2), axis=1)
 
 
+def distancia_hellinger(f1, f2):
+    return 0.5 * np.sum((np.sqrt(f1) - np.sqrt(f2)) ** 2, axis=1)
+
+
 def distancia_coseno(f1, f2):
     # Ya están normalizados
     return np.clip(1 - f2 @ f1, 0.0, 2.0)
@@ -56,9 +60,12 @@ def operaciones_descriptor(descriptor, distancias=DISTANCIAS_PREDETERMINADAS):
     descriptores = {
         "autocorrelograma": (
             partial(calcular_autocorrelograma, distancias=distancias),
-            d1,
+            distancia_hellinger,
         ),
-        "correlograma": (partial(calcular_correlograma, distancias=distancias), d1),
+        "correlograma": (
+            partial(calcular_correlograma, distancias=distancias),
+            distancia_hellinger,
+        ),
         "histograma": (calcular_histograma, d1),
         "dinov2": (calcular_dinov2, distancia_coseno),
     }

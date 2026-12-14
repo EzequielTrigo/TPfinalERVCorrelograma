@@ -73,14 +73,14 @@ Podés repetir `--dataset`, `--descriptor` y `--query`. Sin `--query`, el benchm
 
 La consulta es [la foto original del archivo](archive/images_compressed/00003aeb-ace5-43bf-9a0c-dc31a03e9cd2.jpg). La respuesta esperada es su variante azul, `00003aeb-ace5-43bf-9a0c-dc31a03e9cd2v1.jpg`, en `Datasets/PrendasPaletas`.
 
-| Descriptor | Puesto de la variante azul entre 17.271 imágenes |
+| Descriptor | Puesto histórico de la variante azul entre 17.271 imágenes |
 | --- | ---: |
 | Histograma | 300 |
 | Correlograma | 1024 |
 | Autocorrelograma | 30 |
 | DINOv2 | 3 |
 
-Para repetirlo, ejecutá `python -m src.calcular_bases --dataset paletas` y seleccioná esas dos fotos en el notebook. El puesto de la respuesta esperada se calcula sobre el ranking completo. **Top K** controla cuántas miniaturas se muestran.
+Los puestos de correlograma y autocorrelograma corresponden a la versión RGB anterior. Para consultar con las bases actuales, ejecutá `python -m src.calcular_bases --dataset paletas` y seleccioná esas dos fotos en el notebook. El puesto de la respuesta esperada se calcula sobre el ranking completo. **Top K** controla cuántas miniaturas se muestran.
 
 ## Experimentación y pruebas
 

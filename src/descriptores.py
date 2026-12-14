@@ -4,10 +4,33 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .imagenes import NUM_COLORES, preparar_imagen
+from .imagenes import NIVELES_POR_CANAL, NUM_COLORES, preparar_imagen, reescalarImage
 from PIL import Image
 
 DISTANCIAS_PREDETERMINADAS = (1, 4, 6, 8)
+
+# Rangos de Lab de 8 bits de OpenCV. Los intervalos de a y b que contienen
+# el neutro (128) abarcan también tintes leves de la iluminación.
+_LIMITES_LAB = ((55, 115, 185), (105, 122, 150), (103, 122, 150))
+_BINS_LAB = np.array([
+    np.searchsorted(limites, np.arange(256)) for limites in _LIMITES_LAB
+])
+
+def _cuantizar_lab(imagen):
+    lab = cv2.cvtColor(reescalarImage(imagen), cv2.COLOR_BGR2LAB)
+    l, a, b = lab.transpose(2, 0, 1)
+    return (
+        _BINS_LAB[0, l] * NIVELES_POR_CANAL**2
+        + _BINS_LAB[1, a] * NIVELES_POR_CANAL
+        + _BINS_LAB[2, b]
+    )
+
+
+def _normalizador_correlograma(idx, distancias):
+    conteos = np.bincount(idx.ravel(), minlength=NUM_COLORES)
+    # Pondera la probabilidad condicional por la raíz de la frecuencia del color central.
+    return 8 * np.asarray(distancias)[:, None] * np.sqrt(conteos * idx.size)
+
 
 def pares_vecinos(idx, alto, ancho, distancia, *, centros=None):
     """Devuelve pares orientados, con centros opcionales precalculados."""
@@ -25,8 +48,9 @@ def pares_vecinos(idx, alto, ancho, distancia, *, centros=None):
         yield centro, vecino
 
 def calcular_correlograma(imagen, distancias=DISTANCIAS_PREDETERMINADAS):
-    """Calcula el correlograma de una imagen BGR."""
-    idx, conteos, alto, ancho = preparar_imagen(imagen)
+    """Calcula correlaciones espaciales ponderadas entre colores Lab de una imagen BGR."""
+    idx = _cuantizar_lab(imagen)
+    alto, ancho = idx.shape
     votos = np.zeros((len(distancias), NUM_COLORES * NUM_COLORES), dtype=np.int64)
 
     centros = idx * NUM_COLORES
@@ -40,15 +64,16 @@ def calcular_correlograma(imagen, distancias=DISTANCIAS_PREDETERMINADAS):
     votos = votos.reshape(len(distancias), NUM_COLORES, NUM_COLORES)
     # Invertir la dirección del par intercambia el color central y el vecino.
     votos = votos + votos.swapaxes(1, 2)
-    denominador = 8 * np.asarray(distancias)[:, None, None] * conteos[None, :, None]
+    denominador = _normalizador_correlograma(idx, distancias)[:, :, None]
     resultado = np.zeros(votos.shape, dtype=np.float32)
     np.divide(votos, denominador, out=resultado, where=denominador != 0)
     return resultado
 
 
 def calcular_autocorrelograma(imagen, distancias=DISTANCIAS_PREDETERMINADAS):
-    """Calcula el autocorrelograma de una imagen BGR."""
-    idx, conteos, alto, ancho = preparar_imagen(imagen)
+    """Calcula correlaciones espaciales ponderadas entre píxeles del mismo color Lab."""
+    idx = _cuantizar_lab(imagen)
+    alto, ancho = idx.shape
     votos = np.zeros((len(distancias), NUM_COLORES), dtype=np.int64)
 
     for i, distancia in enumerate(distancias):
@@ -58,7 +83,7 @@ def calcular_autocorrelograma(imagen, distancias=DISTANCIAS_PREDETERMINADAS):
 
     # Cada coincidencia aporta un voto en cada dirección al mismo color.
     votos *= 2
-    denominador = 8 * np.asarray(distancias)[:, None] * conteos
+    denominador = _normalizador_correlograma(idx, distancias)
     resultado = np.zeros(votos.shape, dtype=np.float32)
     np.divide(votos, denominador, out=resultado, where=denominador != 0)
     return resultado
